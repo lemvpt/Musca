@@ -1,0 +1,1536 @@
+(() => {
+  const appState = {
+    hasUsers: false,
+    user: null,
+    csrfToken: '',
+    route: 'playlist',
+    playlist: null,
+    settingsTab: 'history',
+    libTab: 'artists',
+    libSort: 'tracks',
+    servicesTab: 'jellyfin',
+    libPage: 1,
+    libQuery: '',
+    libTimer: null,
+    autoSyncAttempted: false,
+    autoGenAttempted: false,
+    isGenerating: false,
+  };
+
+  function csrf() {
+    return appState.csrfToken || document.querySelector('meta[name="csrf-token"]')?.content || '';
+  }
+
+  async function api(url, options = {}) {
+    const opts = { ...options };
+    opts.headers = { ...(options.headers || {}) };
+    if (opts.method && opts.method !== 'GET') {
+      opts.headers['X-CSRF-Token'] = csrf();
+      if (opts.body && typeof opts.body === 'object' && !(opts.body instanceof FormData)) {
+        opts.headers['Content-Type'] = 'application/json';
+        opts.body = JSON.stringify(opts.body);
+      }
+    }
+    const res = await fetch(url, opts);
+    const data = await res.json().catch(() => ({ ok: false, error: 'Invalid server response' }));
+    if (res.status === 401 && appState.user) {
+      appState.user = null;
+      renderAuthGate();
+    }
+    return { status: res.status, data };
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? '').replace(/[&<>"']/g, (m) => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;',
+    }[m]));
+  }
+
+  function formatDuration(sec) {
+    if (!sec || sec <= 0) return '—';
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${m}:${s < 10 ? '0' : ''}${s}`;
+  }
+
+  function formatDate(iso) {
+    if (!iso) return 'Never';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    const pad = (n) => (n < 10 ? '0' + n : String(n));
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  /**
+   * Relative time for the last 7 days, absolute local date/time beyond 7 days.
+   */
+  function formatLastGenerated(iso) {
+    if (!iso) return 'Never';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+
+    const diffSec = Math.floor((Date.now() - d.getTime()) / 1000);
+    const sevenDays = 7 * 86400;
+
+    if (diffSec < 0 || diffSec >= sevenDays) {
+      return formatDate(iso);
+    }
+    if (diffSec < 60) {
+      return 'just now';
+    }
+    if (diffSec < 3600) {
+      const mins = Math.floor(diffSec / 60);
+      return `${mins} ${mins === 1 ? 'minute' : 'minutes'} ago`;
+    }
+    if (diffSec < 86400) {
+      const hrs = Math.floor(diffSec / 3600);
+      return `${hrs} ${hrs === 1 ? 'hour' : 'hours'} ago`;
+    }
+    const days = Math.floor(diffSec / 86400);
+    return `${days} ${days === 1 ? 'day' : 'days'} ago`;
+  }
+
+  function renderLastGeneratedLabel(iso) {
+    const el = document.getElementById('pl-last-gen');
+    if (!el) return;
+    const formatted = formatLastGenerated(iso);
+    el.textContent = `Last generated: ${formatted}`;
+    el.title = iso ? formatDate(iso) : '';
+  }
+
+  const ICONS = {
+    play: '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M6 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 6 4.5z"/></svg>',
+    pause: '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><rect x="6" y="4.5" width="4" height="15" rx="1"/><rect x="14" y="4.5" width="4" height="15" rx="1"/></svg>',
+    open: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>',
+  };
+
+  function showNotice(elId, msg) {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    if (!msg) {
+      el.classList.add('hidden');
+      el.textContent = '';
+      return;
+    }
+    el.textContent = msg;
+    el.classList.remove('hidden');
+  }
+
+  // Phones: the full-screen player covers the page's notice line, so player messages also
+  // show as a short floating message, centred at the top of the screen.
+  const isPhone = () => window.matchMedia('(max-width: 760px)').matches;
+  let toastTimer = null;
+
+  function playerNotice(msg, { sticky = false } = {}) {
+    showNotice('pl-note', msg);
+    if (!isPhone()) return;
+    let el = document.getElementById('toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'toast';
+      el.className = 'toast hidden';
+      el.setAttribute('role', 'status');
+      el.setAttribute('aria-live', 'polite');
+      document.body.appendChild(el);
+    }
+    clearTimeout(toastTimer);
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    if (!sticky) toastTimer = setTimeout(() => el.classList.add('hidden'), 4000);
+  }
+
+  // --- Bootstrap & Auth ---
+  async function boot() {
+    window.MuscaPlayer.init();
+    window.MuscaPlayer.onTrackChange((idx) => {
+      highlightPlayingRow(idx);
+      updateLidarrButtons();
+    });
+    window.MuscaPlayer.onPlayState(() => updateRowToggles());
+    window.MuscaPlayer.onResolveNeeded(async (track) => {
+      const { data } = await api('api/playlist.php?action=resolve_track', {
+        method: 'POST',
+        body: { id: track.id },
+      });
+      if (data.ok && data.track) {
+        updateTrackRow(data.track);
+        return data.track;
+      }
+      return null;
+    });
+    window.MuscaPlayer.onSourceSwitched((track, alt) => {
+      api('api/playlist.php?action=set_source', { method: 'POST', body: { id: track.id, source_id: alt.id } });
+    });
+    initBanPopover();
+    initLidarrButtons();
+    window.MuscaPlayer.onUnplayable((track, reason) => {
+      const own = (appState.playlist?.tracks || []).find((t) => Number(t.id) === Number(track.id));
+      if (own) own.play_state = 'unplayable';
+      document.querySelectorAll(`#pl-list .track-row[data-track-id="${Number(track.id)}"]`).forEach(markRowUnplayable);
+      playerNotice(`Skipped unplayable track: ${track.artist_name} — ${track.title}. It won't be suggested again.`);
+      api('api/playlist.php?action=report_unplayable', {
+        method: 'POST',
+        body: { id: track.id, reason: reason || 'Playback failed' },
+      });
+    });
+
+    bindGlobalEvents();
+
+    const { data } = await api('api/auth.php?action=me');
+    appState.hasUsers = !!data.has_users;
+    appState.user = data.user || null;
+    if (data.csrf_token) appState.csrfToken = data.csrf_token;
+
+    if (!appState.user) {
+      renderAuthGate();
+      return;
+    }
+
+    enterWorkspace();
+  }
+
+  function renderAuthGate() {
+    document.getElementById('topbar').classList.add('hidden');
+    document.getElementById('workspace').classList.add('hidden');
+    document.getElementById('player-bar').classList.add('hidden');
+    window.MuscaPlayer.closeSheet();
+    document.body.classList.remove('is-admin');
+    document.getElementById('auth-view').classList.remove('hidden');
+
+    const subtitle = document.getElementById('auth-subtitle');
+    const submit = document.getElementById('auth-submit');
+    // Only the first-run setup needs an explanation; the normal login shows logo + name only.
+    if (!appState.hasUsers) {
+      subtitle.textContent = 'Create the initial administrator account.';
+      subtitle.classList.remove('hidden');
+      submit.textContent = 'Create Admin Account';
+    } else {
+      subtitle.textContent = '';
+      subtitle.classList.add('hidden');
+      submit.textContent = 'Sign in';
+    }
+  }
+
+  function enterWorkspace() {
+    document.getElementById('auth-view').classList.add('hidden');
+    document.getElementById('topbar').classList.remove('hidden');
+    document.getElementById('workspace').classList.remove('hidden');
+    window.MuscaPlayer.showBar(); // always visible once signed in
+    document.getElementById('user-label').textContent = appState.user.username;
+
+    // Settings is open to everyone (Account / Sign out); admin-only sections are hidden by CSS.
+    document.body.classList.toggle('is-admin', appState.user.role === 'admin');
+    loadLidarrState();
+
+    // Always open on the playlist, whatever page was open last time.
+    navigate('playlist');
+  }
+
+  function navigate(route, opts = {}) {
+    // The library now lives inside Settings; keep old #library links working.
+    if (route === 'library') {
+      appState.settingsTab = 'library';
+      route = 'settings';
+    }
+    if (route !== appState.route) window.scrollTo(0, 0);
+    appState.route = route;
+    window.location.hash = route;
+
+    document.querySelectorAll('.nav-link').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.route === route);
+    });
+    document.querySelectorAll('.view').forEach((v) => v.classList.add('hidden'));
+    document.getElementById(`view-${route}`)?.classList.remove('hidden');
+
+    // In Settings the header button becomes a home icon that goes back to the playlist.
+    const navBtn = document.getElementById('nav-settings');
+    if (navBtn) {
+      const inSettings = route === 'settings';
+      navBtn.dataset.route = inSettings ? 'playlist' : 'settings';
+      navBtn.classList.remove('active');
+      const label = inSettings ? 'Playlist' : 'Settings';
+      navBtn.setAttribute('aria-label', label);
+      navBtn.title = label;
+      navBtn.querySelector('.nav-ico-home')?.classList.toggle('hidden', !inSettings);
+      navBtn.querySelector('.nav-ico-settings')?.classList.toggle('hidden', inSettings);
+    }
+
+    if (opts.skipLoad) return;
+
+    if (route === 'playlist') loadPlaylist();
+    if (route === 'settings') loadSettings();
+  }
+
+  function bindGlobalEvents() {
+    document.getElementById('auth-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      showNotice('auth-error', '');
+      const username = document.getElementById('auth-username').value.trim();
+      const password = document.getElementById('auth-password').value;
+      const action = appState.hasUsers ? 'login' : 'setup_admin';
+      const { data } = await api(`api/auth.php?action=${action}`, {
+        method: 'POST',
+        body: { username, password },
+      });
+      if (!data.ok) {
+        showNotice('auth-error', data.error || 'Authentication failed.');
+        return;
+      }
+      appState.hasUsers = true;
+      appState.user = data.user;
+      if (data.csrf_token) appState.csrfToken = data.csrf_token;
+      document.getElementById('auth-password').value = '';
+      enterWorkspace();
+    });
+
+    document.getElementById('logout-btn').addEventListener('click', async () => {
+      await api('api/auth.php?action=logout', { method: 'POST', body: {} });
+      appState.user = null;
+      renderAuthGate();
+    });
+
+    document.querySelectorAll('.nav-link').forEach((btn) => {
+      btn.addEventListener('click', () => navigate(btn.dataset.route));
+    });
+    document.getElementById('brand-home').addEventListener('click', (e) => {
+      e.preventDefault();
+      navigate('playlist');
+    });
+
+    // Playlist controls
+    initPlaylistPicker();
+    document.getElementById('pl-play-all').addEventListener('click', () => {
+      if (appState.playlist?.tracks?.length) {
+        window.MuscaPlayer.playAt(0);
+      }
+    });
+    document.getElementById('pl-regenerate').addEventListener('click', () => generateRecommendations());
+    document.getElementById('pl-sync-now').addEventListener('click', async () => {
+      const ok = await triggerLibrarySync('pl-note');
+      if (ok) {
+        await loadPlaylist();
+      }
+    });
+    document.getElementById('pl-go-settings').addEventListener('click', () => { appState.settingsTab = 'jellyfin'; navigate('settings'); });
+
+    // Library controls
+    document.getElementById('lib-sync-btn').addEventListener('click', async () => {
+      await triggerLibrarySync('lib-notice');
+      await loadLibrary();
+    });
+    document.querySelectorAll('[data-lib-tab]').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        appState.libTab = tab.dataset.libTab;
+        appState.libPage = 1;
+        document.querySelectorAll('[data-lib-tab]').forEach((t) => t.classList.toggle('active', t === tab));
+        loadLibrary();
+      });
+    });
+    document.getElementById('lib-search').addEventListener('input', (e) => {
+      clearTimeout(appState.libTimer);
+      appState.libTimer = setTimeout(() => {
+        appState.libQuery = e.target.value.trim();
+        appState.libPage = 1;
+        loadLibrary();
+      }, 220);
+    });
+    document.getElementById('lib-prev').addEventListener('click', () => {
+      if (appState.libPage > 1) {
+        appState.libPage--;
+        loadLibrary();
+      }
+    });
+    document.getElementById('lib-next').addEventListener('click', () => {
+      appState.libPage++;
+      loadLibrary();
+    });
+
+    // Settings tabs
+    document.querySelectorAll('[data-settings-tab]').forEach((tab) => {
+      tab.addEventListener('click', () => showSettingsTab(tab.dataset.settingsTab));
+    });
+    document.querySelectorAll('[data-history-tab]').forEach((tab) => {
+      tab.addEventListener('click', () => showHistoryTab(tab.dataset.historyTab));
+    });
+
+    // Settings controls
+    document.getElementById('settings-form').addEventListener('submit', saveSettings);
+    document.getElementById('test-jellyfin-btn').addEventListener('click', testJellyfin);
+    document.getElementById('lidarr-test-btn').addEventListener('click', () => testLidarr(true));
+    document.getElementById('lastfm-sync-btn').addEventListener('click', syncLastFm);
+    document.getElementById('diag-run').addEventListener('click', runDiagnostics);
+    document.getElementById('lib-sort').addEventListener('change', (e) => {
+      appState.libSort = e.target.value;
+      appState.libPage = 1;
+      loadLibrary();
+    });
+
+    document.getElementById('create-user-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const username = document.getElementById('nu-username').value.trim();
+      const password = document.getElementById('nu-password').value;
+      const role = document.getElementById('nu-role').value;
+      const { data } = await api('api/auth.php?action=create_user', {
+        method: 'POST',
+        body: { username, password, role },
+      });
+      if (!data.ok) {
+        showNotice('settings-notice', data.error || 'Could not create user.');
+        return;
+      }
+      document.getElementById('nu-username').value = '';
+      document.getElementById('nu-password').value = '';
+      showNotice('settings-notice', `Added authorized user: ${username}`);
+      loadUsers();
+    });
+  }
+
+  // --- Playlist View ---
+  function playlistNumber(p) {
+    return p.history_index ? `#${String(p.history_index).padStart(2, '0')}` : '';
+  }
+
+  function playlistTitle(p) {
+    return p.history_index ? `Daily Discovery #${Number(p.history_index)}` : (p.title || 'Daily Discovery');
+  }
+
+  function playlistDate(p) {
+    const d = new Date(p.created_at);
+    if (Number.isNaN(d.getTime())) return p.playlist_date || '';
+    const pad = (n) => (n < 10 ? '0' + n : String(n));
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+
+  /**
+   * Playlist picker: a small custom dropdown. The button shows only the number; the menu lists
+   * "number (bold) + date". The menu floats over the page, so opening it never moves other controls.
+   */
+  function renderPlaylistSelect(playlists, currentId) {
+    const list = playlists || [];
+    const menu = document.getElementById('pl-picker-menu');
+    const label = document.getElementById('pl-picker-label');
+    const current = list.find((p) => Number(p.id) === Number(currentId)) || list[0];
+    appState.pickerCurrent = current ? Number(current.id) : 0;
+    label.innerHTML = current ? `<b>${escapeHtml(playlistNumber(current) || '#')}</b>` : 'None';
+    menu.innerHTML = list.length
+      ? list.map((p) => {
+        const sel = Number(p.id) === appState.pickerCurrent;
+        return `<li role="option" tabindex="-1" data-id="${Number(p.id)}" aria-selected="${sel ? 'true' : 'false'}" class="${sel ? 'is-selected' : ''}">
+            <b>${escapeHtml(playlistNumber(p))}</b><span>${escapeHtml(playlistDate(p))}</span>
+          </li>`;
+      }).join('')
+      : '<li class="pl-picker-empty">No playlists yet</li>';
+  }
+
+  function initPlaylistPicker() {
+    const wrap = document.getElementById('pl-picker');
+    const btn = document.getElementById('pl-picker-btn');
+    const menu = document.getElementById('pl-picker-menu');
+    const items = () => Array.from(menu.querySelectorAll('[role="option"]'));
+
+    const open = () => {
+      menu.classList.remove('hidden');
+      btn.setAttribute('aria-expanded', 'true');
+      const sel = menu.querySelector('.is-selected') || items()[0];
+      if (sel) { sel.focus({ preventScroll: true }); sel.scrollIntoView({ block: 'nearest' }); }
+    };
+    const close = (focusBtn) => {
+      if (menu.classList.contains('hidden')) return;
+      menu.classList.add('hidden');
+      btn.setAttribute('aria-expanded', 'false');
+      if (focusBtn) btn.focus({ preventScroll: true });
+    };
+    const choose = (li) => {
+      const id = Number(li.dataset.id);
+      close(true);
+      if (id && id !== appState.pickerCurrent) loadPlaylist(id);
+    };
+
+    btn.addEventListener('click', () => (menu.classList.contains('hidden') ? open() : close(false)));
+    btn.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); open(); }
+    });
+    menu.addEventListener('click', (e) => {
+      const li = e.target.closest('[role="option"]');
+      if (li) choose(li);
+    });
+    menu.addEventListener('keydown', (e) => {
+      const list = items();
+      const i = list.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') { e.preventDefault(); (list[i + 1] || list[i])?.focus(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); (list[i - 1] || list[i])?.focus(); }
+      else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (list[i]) choose(list[i]); }
+      else if (e.key === 'Escape' || e.key === 'Tab') { close(e.key === 'Escape'); }
+    });
+    document.addEventListener('pointerdown', (e) => {
+      if (!wrap.contains(e.target)) close(false);
+    });
+  }
+
+  function renderPlaylistHeader(pl) {
+    document.getElementById('pl-title').textContent = playlistTitle(pl);
+    const seedsText = (pl.seeds || []).join(', ');
+    document.getElementById('pl-meta').innerHTML =
+      `<div><span class="playlist-footer-label">Engine</span> ${escapeHtml(pl.engine_used || '—')}</div>`
+      + (seedsText ? `<div><span class="playlist-footer-label">Seeds</span> ${escapeHtml(seedsText)}</div>` : '');
+  }
+
+  async function loadPlaylist(playlistId = 0) {
+    // Keep the generation progress line while a generation is running.
+    if (!appState.isGenerating) showNotice('pl-note', '');
+    const qs = playlistId ? `&id=${encodeURIComponent(playlistId)}` : '';
+    const { data } = await api(`api/playlist.php?action=today${qs}`);
+    if (!data.ok) {
+      showNotice('pl-note', data.error || 'Failed to load playlist.');
+      return;
+    }
+
+    renderLastGeneratedLabel(data.playlist?.created_at || data.last_generated_at || null);
+
+    renderPlaylistSelect(data.playlists, data.playlist?.id);
+
+    // Automatic weekly Jellyfin index refresh on visit (no cron required)
+    if (data.needs_weekly_sync && !appState.autoSyncAttempted) {
+      appState.autoSyncAttempted = true;
+      runWeeklyAutoSync();
+    }
+
+    const empty = document.getElementById('pl-empty');
+    const list = document.getElementById('pl-list');
+
+    const hasPending = (data.playlist?.tracks || []).some((t) => t.play_state === 'pending');
+    if (!data.playlist || (!visibleTracks(data.playlist).length && !hasPending)) {
+      list.innerHTML = '';
+      empty.classList.remove('hidden');
+      document.getElementById('pl-title').textContent = 'Daily Discovery';
+      document.getElementById('pl-meta').textContent = data.library_count
+        ? `${data.library_count} indexed tracks ready`
+        : 'Library index is empty';
+      document.getElementById('pl-empty-msg').textContent = data.library_count
+        ? 'No playlist generated for this date yet. Click Generate to create one.'
+        : 'Configure Jellyfin in Settings and sync your music library to start.';
+      document.getElementById('pl-go-settings').classList.toggle('hidden', appState.user?.role !== 'admin');
+      document.getElementById('pl-sync-now').classList.toggle('hidden', !data.jellyfin_configured && appState.user?.role === 'admin');
+      maybeAutoGenerate(data);
+      return;
+    }
+
+    showPlaylist(data.playlist);
+
+    if (data.playlist.notes && !appState.isGenerating) {
+      showNotice('pl-note', data.playlist.notes);
+    }
+
+    // The page was closed while new tracks were being tested: carry on testing them.
+    if (hasPending && !appState.isGenerating) {
+      runGeneration(async () => verifyAndFill(data.playlist));
+      return;
+    }
+    maybeAutoGenerate(data);
+  }
+
+  // Automatic daily playlist generation on first visit of the day (no cron required).
+  // Runs after the latest playlist is on screen, so a failure never leaves the page empty.
+  function maybeAutoGenerate(data) {
+    if (data.needs_daily_generation && !appState.isGenerating && !appState.autoGenAttempted) {
+      appState.autoGenAttempted = true;
+      generateRecommendations(true);
+    }
+  }
+
+  async function runWeeklyAutoSync() {
+    showNotice('pl-note', 'Weekly Jellyfin index refresh running in background...');
+    const { data } = await api('api/library.php?action=sync', { method: 'POST', body: {} });
+    if (data.ok) {
+      showNotice('pl-note', `Weekly index updated: ${data.tracks} tracks across ${data.artists} artists.`);
+    } else {
+      showNotice('pl-note', `Weekly sync notice: ${data.error || 'Check Jellyfin settings.'}`);
+    }
+  }
+
+  // --- Blacklist popover (player bar and Now Playing sheet) ---
+  function initBanPopover() {
+    const pop = document.getElementById('ban-pop');
+    if (!pop) return;
+    let anchor = null;
+    let track = null;
+
+    const close = () => {
+      pop.classList.add('hidden');
+      if (anchor) anchor.setAttribute('aria-expanded', 'false');
+      anchor = null;
+      track = null;
+    };
+
+    const open = (btn) => {
+      track = window.MuscaPlayer.getCurrentTrack();
+      if (!track) return;
+      anchor = btn;
+      document.getElementById('ban-pop-title').textContent = track.title || '';
+      document.getElementById('ban-pop-artist').textContent = track.artist_name || '';
+      pop.classList.remove('hidden');
+      btn.setAttribute('aria-expanded', 'true');
+      // Above the button, right edges lined up, kept inside the window.
+      const r = btn.getBoundingClientRect();
+      const w = pop.offsetWidth;
+      const h = pop.offsetHeight;
+      // Phones: centred across the screen. Desktop: right edges lined up with the button.
+      const left = isPhone()
+        ? Math.round((window.innerWidth - w) / 2)
+        : Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w));
+      const top = r.top - h - 8 >= 8 ? r.top - h - 8 : r.bottom + 8;
+      pop.style.left = `${left}px`;
+      pop.style.top = `${top}px`;
+      pop.querySelector('[data-ban-scope="track"]').focus();
+    };
+
+    ['p-ban', 'np-ban'].forEach((id) => {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (anchor === btn) close();
+        else open(btn);
+      });
+    });
+
+    pop.querySelectorAll('[data-ban-scope]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const t = track;
+        const scope = b.dataset.banScope;
+        close();
+        if (!t) return;
+        const { data } = await api('api/playlist.php?action=blacklist', { method: 'POST', body: { id: t.id, scope } });
+        if (!data.ok) {
+          playerNotice(data.error || 'Could not blacklist this track.');
+          return;
+        }
+        const ids = new Set((data.ids || []).map(Number));
+        ids.add(Number(t.id));
+        (appState.playlist?.tracks || []).forEach((x) => { if (ids.has(Number(x.id))) x.play_state = 'blocked'; });
+        window.MuscaPlayer.blockTracks([...ids]);
+        renderPlaylistTracks(visibleTracks(appState.playlist));
+        playerNotice(scope === 'artist'
+          ? `Banned ${t.artist_name}: none of their tracks will be suggested again.`
+          : `Disabled ${t.artist_name} — ${t.title}: it won't be suggested again.`);
+      });
+    });
+
+    document.addEventListener('pointerdown', (e) => {
+      if (!anchor || pop.contains(e.target) || anchor.contains(e.target)) return;
+      close();
+    }, true);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && anchor) {
+        const a = anchor;
+        close();
+        a.focus();
+        e.stopPropagation();
+      }
+    }, true);
+    window.addEventListener('resize', close);
+  }
+
+  // --- Lidarr: add the playing artist for monitoring (admins only) ---
+  const lidarrState = { configured: false, artists: new Set(), busy: false };
+
+  async function loadLidarrState() {
+    lidarrState.configured = false;
+    lidarrState.artists = new Set();
+    if (appState.user?.role === 'admin') {
+      const { data } = await api('api/lidarr.php?action=status');
+      lidarrState.configured = !!data.configured;
+      if (lidarrState.configured) {
+        const lib = await api('api/lidarr.php?action=library');
+        if (lib.data.ok) lidarrState.artists = new Set(lib.data.artists || []);
+      }
+    }
+    updateLidarrButtons();
+  }
+
+  // Same folding as the server's App::normalizeText: lower case, punctuation to spaces.
+  const normName = (s) => String(s || '').trim().toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ').replace(/\s+/gu, ' ').trim();
+
+  function updateLidarrButtons() {
+    const track = window.MuscaPlayer.getCurrentTrack();
+    const artist = track?.artist_name || '';
+    const added = !!artist && lidarrState.artists.has(normName(artist));
+    ['p-lidarr', 'np-lidarr'].forEach((id) => {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      btn.classList.toggle('hidden', !lidarrState.configured);
+      btn.classList.toggle('is-added', added);
+      btn.classList.toggle('is-busy', lidarrState.busy);
+      btn.disabled = !artist || added || lidarrState.busy;
+      const label = added ? `${artist} is in Lidarr` : (artist ? `Add ${artist} to Lidarr` : 'Add artist to Lidarr');
+      btn.setAttribute('aria-label', label);
+      if (id === 'p-lidarr') btn.title = label;
+    });
+  }
+
+  function initLidarrButtons() {
+    ['p-lidarr', 'np-lidarr'].forEach((id) => {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const track = window.MuscaPlayer.getCurrentTrack();
+        const artist = track?.artist_name;
+        if (!artist || lidarrState.busy) return;
+        lidarrState.busy = true;
+        updateLidarrButtons();
+        playerNotice(`Adding ${artist} to Lidarr...`, { sticky: true });
+        const { data } = await api('api/lidarr.php?action=add', { method: 'POST', body: { artist } });
+        lidarrState.busy = false;
+        if (data.ok) {
+          lidarrState.artists.add(normName(artist));
+          if (data.artist) lidarrState.artists.add(normName(data.artist));
+          playerNotice(data.already
+            ? `${data.artist || artist} is already in Lidarr.`
+            : `Added ${data.artist || artist} to Lidarr, monitored.`);
+        } else {
+          playerNotice(data.error || 'Could not add this artist to Lidarr.');
+        }
+        updateLidarrButtons();
+      });
+    });
+  }
+
+  // Tracks still waiting for the playback test are not part of the playlist yet.
+  const visibleTracks = (pl) => (pl?.tracks || []).filter((t) => t.play_state !== 'pending');
+  const isUnplayable = (t) => t.play_state === 'unplayable' || t.play_state === 'blocked';
+
+  function markRowUnplayable(row) {
+    row.classList.add('is-unplayable');
+    row.classList.remove('is-playing');
+    row.setAttribute('aria-disabled', 'true');
+    row.removeAttribute('tabindex');
+    row.title = 'Unplayable: skipped';
+  }
+
+  function renderPlaylistTracks(tracks) {
+    const list = document.getElementById('pl-list');
+    const currentIdx = window.MuscaPlayer.getCurrentIndex();
+
+    list.innerHTML = tracks.map((t, idx) => {
+      const num = String(idx + 1).padStart(2, '0');
+      const newMark = Number(t.is_new_artist) === 1 ? ' · New artist' : '';
+      const dead = isUnplayable(t);
+      const activeCls = (idx === currentIdx && !dead ? ' is-playing' : '') + (dead ? ' is-unplayable' : '');
+      const deadLabel = t.play_state === 'blocked' ? 'Blacklisted: skipped' : 'Unplayable: skipped';
+      const rowAttrs = dead
+        ? `aria-disabled="true" title="${deadLabel}"`
+        : `tabindex="0" aria-label="Play ${escapeHtml(t.title)} by ${escapeHtml(t.artist_name)}"`;
+      return `
+        <div class="track-row${activeCls}" data-track-idx="${idx}" data-track-id="${t.id}" role="listitem" ${rowAttrs}>
+          <div class="track-idx"><span class="track-num">${num}</span><button type="button" class="row-toggle" tabindex="-1"></button></div>
+          <div class="track-main">
+            <div class="track-title">${escapeHtml(t.title)}</div>
+            <div class="track-artist">${escapeHtml(t.artist_name)}${newMark}</div>
+          </div>
+          <div class="track-reason">${escapeHtml(t.recommendation_reason || '')}</div>
+          <div class="track-dur">${formatDuration(Number(t.duration_sec))}</div>
+          <div class="track-actions">
+            ${t.source_url ? `<a class="btn btn-ghost btn-icon-sm" href="${escapeHtml(t.source_url)}" target="_blank" rel="noopener" title="Open source" aria-label="Open source">${ICONS.open}</a>` : ''}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    // The playing row's number turns into a play / pause toggle.
+    list.querySelectorAll('.row-toggle').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        window.MuscaPlayer.togglePlay();
+      });
+    });
+    updateRowToggles();
+
+    // The whole row plays the track; the "open source" link keeps its own click.
+    list.querySelectorAll('.track-row').forEach((row) => {
+      const play = () => {
+        if (row.classList.contains('is-unplayable')) return;
+        window.MuscaPlayer.playAt(Number(row.dataset.trackIdx));
+      };
+      row.addEventListener('click', (e) => {
+        if (e.target.closest('a, button')) return;
+        play();
+      });
+      row.addEventListener('keydown', (e) => {
+        if (e.target !== row) return;
+        // Space on the playing row falls through to the global play/pause shortcut.
+        const isCurrent = Number(row.dataset.trackIdx) === window.MuscaPlayer.getCurrentIndex();
+        if (e.key === 'Enter' || (e.key === ' ' && !isCurrent)) {
+          e.preventDefault();
+          e.stopPropagation();
+          play();
+        }
+      });
+    });
+  }
+
+  function updateTrackRow(updated) {
+    if (!appState.playlist?.tracks) return;
+    const idx = appState.playlist.tracks.findIndex((t) => Number(t.id) === Number(updated.id));
+    if (idx >= 0) {
+      appState.playlist.tracks[idx] = updated;
+      renderPlaylistTracks(appState.playlist.tracks);
+    }
+  }
+
+  function highlightPlayingRow(idx) {
+    document.querySelectorAll('#pl-list .track-row').forEach((row) => {
+      row.classList.toggle('is-playing', Number(row.dataset.trackIdx) === idx);
+    });
+    updateRowToggles();
+  }
+
+  /** The playing row shows a play / pause button in place of its number. */
+  function updateRowToggles() {
+    const playing = window.MuscaPlayer.isPlaying();
+    document.querySelectorAll('#pl-list .row-toggle').forEach((btn) => {
+      const want = playing ? 'pause' : 'play';
+      if (btn.dataset.icon === want) return;
+      btn.dataset.icon = want;
+      btn.innerHTML = ICONS[want];
+      const label = playing ? 'Pause' : 'Play';
+      btn.setAttribute('aria-label', label);
+      btn.title = label;
+    });
+  }
+
+  function showPlaylist(pl, playlists) {
+    appState.playlist = pl;
+    const tracks = visibleTracks(pl);
+    window.MuscaPlayer.setQueue(tracks);
+    if (playlists) renderPlaylistSelect(playlists, pl.id);
+    document.getElementById('pl-empty').classList.add('hidden');
+    renderPlaylistHeader(pl);
+    renderPlaylistTracks(tracks);
+  }
+
+  /**
+   * New tracks are added "pending" and only join the playlist once they really played in this
+   * browser (hidden, muted). Tracks the player refuses are dropped and never suggested again, and
+   * the server is asked for more in steps of about a minute until the playlist is full.
+   */
+  async function verifyAndFill(playlist) {
+    const target = Number(playlist.target_count) || visibleTracks(playlist).length;
+    const tried = new Set();
+    let current = playlist;
+    let skipped = 0;
+    let emptySteps = 0;
+    const playableCount = () => visibleTracks(current).filter((t) => !isUnplayable(t)).length;
+
+    for (let round = 0; round < 12; round++) {
+      const pending = (current.tracks || []).filter((t) => t.play_state === 'pending' && !tried.has(Number(t.id)));
+      if (pending.length) {
+        pending.forEach((t) => tried.add(Number(t.id)));
+        const okIds = [];
+        const results = await window.MuscaPlayer.probeTracks(pending, (done, total) => {
+          const extra = skipped ? ` · ${skipped} unplayable skipped` : '';
+          showNotice('pl-note', `Testing playback: ${done}/${total} · ${playableCount()}/${target} ready${extra}`);
+        }, 3, (r) => {
+          // Show each track as soon as it has played.
+          if (!r.ok || r.reason === 'timeout') return;
+          okIds.push(Number(r.track.id));
+          r.track.play_state = 'ok';
+          if (r.switchedTo) {
+            r.track.source_id = r.switchedTo.id;
+            r.track.source_type = r.switchedTo.t === 'ytmusic' ? 'ytmusic' : 'youtube';
+          }
+          showPlaylist(current);
+        });
+
+        await Promise.all(results.filter((r) => r.ok && r.switchedTo).map((r) => api('api/playlist.php?action=set_source', {
+          method: 'POST',
+          body: { id: r.track.id, source_id: r.switchedTo.id },
+        })));
+
+        const failed = results.filter((r) => !r.ok)
+          .map((r) => ({ id: r.track.id, reason: r.reason, blocklist: true }));
+        const unsure = results.filter((r) => r.ok && r.reason === 'timeout');
+        // No answer from YouTube at all: the test itself can't run here (e.g. tab in the background).
+        const stuck = unsure.length > 0 && okIds.length === 0;
+        if (!stuck) {
+          unsure.forEach((r) => failed.push({ id: r.track.id, reason: 'No answer from the player', blocklist: false }));
+        }
+        skipped += failed.length;
+
+        const { data } = await api('api/playlist.php?action=verify_results', {
+          method: 'POST',
+          body: { id: current.id, ok: okIds, failed },
+        });
+        if (!data.ok || !data.playlist) break;
+        current = data.playlist;
+        showPlaylist(current);
+        if (stuck) {
+          showNotice('pl-note', 'The playback test got no answer from YouTube. Keep this tab open and in front, then reload to continue.');
+          return;
+        }
+      }
+
+      const have = playableCount();
+      if (have >= target) break;
+
+      const extra = skipped ? `${skipped} unplayable skipped · ` : '';
+      showNotice('pl-note', `${extra}finding more tracks (${have}/${target})...`);
+      const { data } = await api('api/playlist.php?action=top_up', { method: 'POST', body: { id: current.id } });
+      if (!data.ok || !data.playlist) break;
+      current = data.playlist;
+      showPlaylist(current);
+      const got = Number(data.added) || 0;
+      // Nothing found and the step didn't run out of time: the engines have no more to give.
+      if (!got) {
+        emptySteps++;
+        if (!data.out_of_time || emptySteps >= 2) break;
+      } else {
+        emptySteps = 0;
+      }
+    }
+
+    // Final state straight from the server.
+    const { data } = await api(`api/playlist.php?action=today&id=${encodeURIComponent(current.id)}`);
+    if (data.ok && data.playlist) {
+      showPlaylist(data.playlist, data.playlists);
+      const count = visibleTracks(data.playlist).filter((t) => !isUnplayable(t)).length;
+      const parts = [`${count} of ${target} tracks verified playable`];
+      if (skipped) parts.push(`${skipped} unplayable skipped`);
+      showNotice('pl-note', parts.join(' · '));
+    }
+  }
+
+  /** Runs a generate / verify job with the Generate button locked. */
+  async function runGeneration(job) {
+    if (appState.isGenerating) return;
+    appState.isGenerating = true;
+    const btn = document.getElementById('pl-regenerate');
+    btn.disabled = true;
+    btn.textContent = 'Testing...';
+    try {
+      await job(btn);
+    } finally {
+      appState.isGenerating = false;
+      btn.disabled = false;
+      btn.textContent = 'Generate';
+    }
+  }
+
+  async function generateRecommendations(isAuto = false) {
+    if (appState.isGenerating) return;
+    appState.isGenerating = true;
+    const btn = document.getElementById('pl-regenerate');
+    btn.disabled = true;
+    btn.textContent = 'Generating...';
+    showNotice(
+      'pl-note',
+      isAuto
+        ? 'Generating daily recommendations and checking playback sources... this can take a minute.'
+        : 'Generating new recommendations and checking playback sources... this can take a minute.'
+    );
+
+    try {
+      const { data } = await api('api/playlist.php?action=generate', { method: 'POST', body: {} });
+      if (!data.ok) {
+        showNotice('pl-note', data.error || 'Could not generate recommendations.');
+        return;
+      }
+
+      renderLastGeneratedLabel(data.playlist.created_at || data.last_generated_at || null);
+      showPlaylist(data.playlist, data.playlists);
+      btn.textContent = 'Testing...';
+      await verifyAndFill(data.playlist);
+    } finally {
+      appState.isGenerating = false;
+      btn.disabled = false;
+      btn.textContent = 'Generate';
+    }
+  }
+
+  // --- Library View ---
+  async function triggerLibrarySync(noticeId) {
+    showNotice(noticeId, 'Syncing Jellyfin audio library...');
+    const btn = document.getElementById('lib-sync-btn');
+    if (btn) btn.disabled = true;
+    const { data } = await api('api/library.php?action=sync', { method: 'POST', body: {} });
+    if (btn) btn.disabled = false;
+    if (!data.ok) {
+      showNotice(noticeId, data.error || 'Sync failed.');
+      return false;
+    }
+    showNotice(noticeId, `Indexed ${data.tracks} tracks across ${data.artists} artists.`);
+    return true;
+  }
+
+  async function loadLibrary() {
+    const qs = new URLSearchParams({
+      action: 'summary',
+      tab: appState.libTab,
+      sort: appState.libSort,
+      page: String(appState.libPage),
+      q: appState.libQuery,
+    });
+    const { data } = await api(`api/library.php?${qs.toString()}`);
+    if (!data.ok) return;
+
+    const s = data.stats;
+    document.getElementById('lib-stats').textContent =
+      `Artists: ${s.artists} · Tracks: ${s.tracks} · Last sync: ${formatDate(s.last_sync_at)} · Next weekly: ${s.next_sync_at ? formatDate(s.next_sync_at) : 'Pending'}`;
+
+    // Sort by Last.fm plays is offered once a Last.fm profile is loaded (artists only).
+    const sortSel = document.getElementById('lib-sort');
+    sortSel.classList.toggle('hidden', !(s.lastfm_artists > 0 && data.tab === 'artists'));
+    sortSel.value = data.sort || 'tracks';
+    const byPlays = data.sort === 'plays';
+
+    const list = document.getElementById('lib-list');
+    if (!data.items.length) {
+      list.innerHTML = `<div class="empty-state"><p class="muted">No indexed items match.</p></div>`;
+    } else if (data.tab === 'artists') {
+      list.innerHTML = data.items.map((a) => {
+        const genres = (JSON.parse(a.genres_json || '[]') || []).slice(0, 3).join(', ');
+        return `
+          <div class="lib-row lib-artist-row">
+            <div class="track-title">${escapeHtml(a.name)}</div>
+            <div class="track-artist lib-genres">${escapeHtml(genres || '—')}</div>
+            <div class="track-dur">${byPlays
+              ? `${Number(a.playcount).toLocaleString()} plays`
+              : `${Number(a.track_count)} tracks`}</div>
+          </div>
+        `;
+      }).join('');
+    } else {
+      list.innerHTML = data.items.map((t) => `
+        <div class="lib-row lib-track-row">
+          <div class="track-main">
+            <div class="track-title">${escapeHtml(t.title)}</div>
+            <div class="track-artist">${escapeHtml(t.artist_name)}<span class="lib-album-inline">${t.album_name ? ` / ${escapeHtml(t.album_name)}` : ''}</span></div>
+          </div>
+          <div class="track-artist lib-album">${escapeHtml(t.album_name || '—')}</div>
+          <div class="track-dur">${formatDuration(Number(t.duration_sec))}</div>
+        </div>
+      `).join('');
+    }
+
+    const totalPages = Math.max(1, Math.ceil((data.filtered_total || 0) / (data.per_page || 50)));
+    const pag = document.getElementById('lib-pagination');
+    pag.classList.toggle('hidden', totalPages <= 1);
+    document.getElementById('lib-page-info').textContent = `Page ${data.page} of ${totalPages}`;
+    document.getElementById('lib-prev').disabled = data.page <= 1;
+    document.getElementById('lib-next').disabled = data.page >= totalPages;
+  }
+
+  // --- Diagnostics ---
+  const DIAG_ICON = { ok: '✓', warn: '!', fail: '✕', info: 'i', skip: '–' };
+
+  function renderDiagGroup(el, title, checks) {
+    const counts = { ok: 0, warn: 0, fail: 0 };
+    checks.forEach((c) => { if (counts[c.status] !== undefined) counts[c.status]++; });
+    const worst = counts.fail ? 'fail' : counts.warn ? 'warn' : 'ok';
+    const tally = [counts.fail && `${counts.fail} failed`, counts.warn && `${counts.warn} ${counts.warn === 1 ? 'warning' : 'warnings'}`, `${counts.ok} ok`].filter(Boolean).join(' · ');
+    el.className = `diag-group is-${worst}`;
+    el.innerHTML = `
+      <div class="diag-group-head"><h3>${escapeHtml(title)}</h3><span class="mono-sm">${tally}</span></div>
+      ${checks.map((c) => `
+        <div class="diag-row is-${c.status}">
+          <span class="diag-icon" aria-label="${c.status}">${DIAG_ICON[c.status] || ''}</span>
+          <div class="diag-label">${escapeHtml(c.label)}</div>
+          <div class="diag-body">
+            ${c.detail ? `<div class="diag-detail">${escapeHtml(c.detail)}</div>` : ''}
+            ${c.fix && (c.status === 'fail' || c.status === 'warn') ? `<div class="diag-fix">${escapeHtml(c.fix)}</div>` : ''}
+          </div>
+        </div>`).join('')}`;
+    return counts;
+  }
+
+  /** Checks that only the browser can do: public file exposure and embedded playback on this site. */
+  async function browserDiagnostics(meta) {
+    const out = [];
+    const head = async (path) => {
+      try {
+        const r = await fetch(path, { method: 'GET', cache: 'no-store', credentials: 'omit' });
+        const body = r.ok ? await r.text() : '';
+        return { status: r.status, body };
+      } catch (_) {
+        return { status: 0, body: '' };
+      }
+    };
+
+    const folder = meta.data_folder || 'data';
+    const nginxRule = `location ~ ^/musca/(app|config|data[^/]*)/ { deny all; return 403; }`;
+    for (const [file, what] of [['musca.sqlite', 'database (users, settings)'], ['.app_key', 'encryption key']]) {
+      const r = await head(`${folder}/${file}?diag=${Date.now()}`);
+      if (r.status === 200 && r.body.length > 0) {
+        out.push({ status: 'fail', label: `Private file: ${file}`, detail: `The ${what} can be downloaded by anyone who knows its address.`,
+          fix: `Block the folder in the web server. For nginx, add inside the server block, then reload nginx: ${nginxRule}. Afterwards change the keys and passwords stored in the app.` });
+      } else {
+        out.push({ status: 'ok', label: `Private file: ${file}`, detail: `Not downloadable (HTTP ${r.status || 'blocked'}).` });
+      }
+    }
+    const cfg = await head(`config/config.php?diag=${Date.now()}`);
+    (cfg.status === 200 && cfg.body.includes('<?php'))
+      ? out.push({ status: 'fail', label: 'PHP source', detail: 'config/config.php is served as text instead of being run.', fix: 'PHP is not handling .php files for this folder; check the web server PHP configuration.' })
+      : out.push({ status: 'ok', label: 'PHP source', detail: 'Configuration files are not readable.' });
+
+    // Real embedded playback test of a known public video, in hidden muted players
+    try {
+      const probe = window.MuscaPlayer.probeTracks([{ source_type: 'youtube', source_id: meta.test_video, title: 'test', artist_name: 'test' }]);
+      const timeout = new Promise((res) => setTimeout(() => res(null), 25000));
+      const res = await Promise.race([probe, timeout]);
+      const r = res && res[0];
+      if (!r) {
+        out.push({ status: 'fail', label: 'YouTube player', detail: 'The YouTube player did not load within 25 s.',
+          fix: 'A content blocker or network filter may be blocking youtube.com in this browser. Allow youtube.com and www.youtube-nocookie.com.' });
+      } else if (r.ok && r.reason === 'timeout') {
+        out.push({ status: 'warn', label: 'YouTube player', detail: 'The test video loaded but did not start within 15 s.',
+          fix: 'Usually a slow connection; run the checks again. If it keeps happening, check the browser allows autoplay of muted video.' });
+      } else if (r.ok) {
+        out.push({ status: 'ok', label: 'YouTube player', detail: `Embedded playback works on ${location.hostname}.` });
+      } else {
+        out.push({ status: 'fail', label: 'YouTube player', detail: `A known public video would not play: ${r.reason || 'unknown error'}.`,
+          fix: /150|101|153/.test(String(r.reason)) ? 'YouTube refuses embedded playback on this address. It usually works on the real domain but not on localhost or IP addresses.' : 'Reload the page and try again; check the browser console for errors.' });
+      }
+    } catch (e) {
+      out.push({ status: 'fail', label: 'YouTube player', detail: `Test crashed: ${e.message}` });
+    }
+    return out;
+  }
+
+  async function runDiagnostics() {
+    appState.diagRan = true;
+    const btn = document.getElementById('diag-run');
+    const box = document.getElementById('diag-results');
+    const summary = document.getElementById('diag-summary');
+    btn.disabled = true;
+    btn.textContent = 'Running...';
+    summary.textContent = 'Running checks...';
+
+    const { data: meta } = await api('api/diagnostics.php?group=meta');
+    if (!meta.ok) {
+      summary.textContent = meta.error || 'Could not start the checks.';
+      btn.disabled = false;
+      btn.textContent = 'Run checks';
+      return;
+    }
+    const groups = [...Object.entries(meta.groups), ['browser', 'This browser']];
+    box.innerHTML = groups.map(([key, title]) => `
+      <section class="diag-group is-pending" id="diag-${key}">
+        <div class="diag-group-head"><h3>${escapeHtml(title)}</h3><span class="mono-sm">Checking...</span></div>
+      </section>`).join('');
+
+    const totals = { ok: 0, warn: 0, fail: 0 };
+    const add = (c) => { totals.ok += c.ok; totals.warn += c.warn; totals.fail += c.fail; };
+    await Promise.all(groups.map(async ([key, title]) => {
+      const el = document.getElementById(`diag-${key}`);
+      let checks;
+      if (key === 'browser') {
+        checks = await browserDiagnostics(meta);
+      } else {
+        const { data } = await api(`api/diagnostics.php?group=${key}`);
+        checks = data.ok ? data.checks : [{ status: 'fail', label: 'Checks', detail: data.error || 'The server did not answer.', fix: 'Reload the page and run the checks again.' }];
+      }
+      add(renderDiagGroup(el, title, checks));
+    }));
+
+    const when = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    summary.textContent = `${totals.fail} failed · ${totals.warn} ${totals.warn === 1 ? 'warning' : 'warnings'} · ${totals.ok} ok · checked at ${when}`;
+    summary.className = `help-text mono-sm diag-summary is-${totals.fail ? 'fail' : totals.warn ? 'warn' : 'ok'}`;
+    btn.disabled = false;
+    btn.textContent = 'Run again';
+  }
+
+  async function loadSyncLogs() {
+    const el = document.getElementById('settings-logs');
+    const { data } = await api('api/library.php?action=logs');
+    if (!data.ok) {
+      el.innerHTML = `<div class="muted">${escapeHtml(data.error || 'Could not load the sync log.')}</div>`;
+      return;
+    }
+    el.innerHTML = (data.logs || []).map((l) => `
+      <div class="log-row">
+        <span>${escapeHtml(formatDate(l.started_at))} · ${escapeHtml(String(l.status || '').toUpperCase())}</span>
+        <span>${escapeHtml(l.message || '')}</span>
+      </div>
+    `).join('') || '<div class="muted">No sync runs recorded yet.</div>';
+  }
+
+  function showHistoryTab(name) {
+    appState.historyTab = name;
+    document.querySelectorAll('[data-history-tab]').forEach((b) => {
+      const on = b.dataset.historyTab === name;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    document.querySelectorAll('[data-history-panel]').forEach((p) => {
+      p.classList.toggle('hidden', p.dataset.historyPanel !== name);
+    });
+    if (name === 'blacklist') loadBlacklist();
+    else loadHistory();
+  }
+
+  function renderBlacklist(items) {
+    const list = document.getElementById('blacklist-list');
+    const meta = document.getElementById('blacklist-meta');
+    const artists = items.filter((i) => i.kind === 'artist').length;
+    const tracks = items.length - artists;
+    meta.textContent = items.length
+      ? `${tracks} disabled ${tracks === 1 ? 'track' : 'tracks'} · ${artists} banned ${artists === 1 ? 'artist' : 'artists'}`
+      : 'Disabled tracks and banned artists are never suggested again.';
+    if (!items.length) {
+      list.innerHTML = '<div class="empty-state"><p class="muted">Nothing blacklisted. Use the ban button in the player to disable a track or ban an artist.</p></div>';
+      return;
+    }
+    list.innerHTML = items.map((i) => {
+      const isArtist = i.kind === 'artist';
+      const d = new Date(i.created_at);
+      const date = Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
+      const label = isArtist ? 'Remove artist ban' : 'Enable track again';
+      return `
+        <div class="blacklist-row">
+          <div class="track-main">
+            <div class="track-title">${escapeHtml(isArtist ? i.artist_name : (i.title || ''))}</div>
+            <div class="track-artist">${isArtist ? 'Artist banned' : `${escapeHtml(i.artist_name)} · Track disabled`}</div>
+          </div>
+          <div class="history-date mono-sm">${date}</div>
+          <div class="track-actions">
+            <button type="button" class="btn btn-ghost btn-sm" data-unban="${escapeHtml(i.item_key)}" title="${label}" aria-label="${label}">${isArtist ? 'Unban' : 'Enable'}</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+    list.querySelectorAll('[data-unban]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        const { data } = await api('api/playlist.php?action=blacklist_remove', { method: 'POST', body: { key: btn.dataset.unban } });
+        if (data.ok) {
+          renderBlacklist(data.items || []);
+          appState.blacklistChanged = true;
+        } else {
+          btn.disabled = false;
+        }
+      });
+    });
+  }
+
+  async function loadBlacklist() {
+    const { data } = await api('api/playlist.php?action=blacklist_list');
+    if (data.ok) renderBlacklist(data.items || []);
+  }
+
+  async function loadHistory() {
+    const list = document.getElementById('history-list');
+    const meta = document.getElementById('history-meta');
+    const { data } = await api('api/library.php?action=history');
+    if (!data.ok) return;
+
+    const rows = data.history || [];
+    meta.textContent = `${rows.length} generated ${rows.length === 1 ? 'playlist' : 'playlists'}`;
+
+    if (!rows.length) {
+      list.innerHTML = '<div class="empty-state"><p class="muted">No playlists generated yet.</p></div>';
+      return;
+    }
+
+    list.innerHTML = rows.map((p) => {
+      const idx = `#${String(p.history_index || 0).padStart(2, '0')}`;
+      const d = new Date(p.created_at);
+      const valid = !Number.isNaN(d.getTime());
+      const pad = (n) => (n < 10 ? '0' + n : String(n));
+      const datePart = valid ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` : escapeHtml(p.playlist_date);
+      const timePart = valid ? `${pad(d.getHours())}:${pad(d.getMinutes())}` : '';
+      const rel = formatLastGenerated(p.created_at);
+      return `
+        <div class="history-row">
+          <div class="track-idx">${idx}</div>
+          <div class="track-main">
+            <a href="#playlist" class="track-title history-link" data-history-open="${Number(p.id)}" title="Open in playlist">${escapeHtml(playlistTitle(p))}</a>
+            <div class="track-artist">${escapeHtml(p.engine_used || '')} · ${rel}</div>
+          </div>
+          <div class="history-date mono-sm">${datePart}</div>
+          <div class="history-time mono-sm">${timePart}</div>
+          <div class="track-dur history-count">${Number(p.track_count)} tracks</div>
+          <div class="track-actions">
+            <button type="button" class="btn btn-ghost btn-icon-sm" data-history-play="${Number(p.id)}" title="Play playlist" aria-label="Play playlist">${ICONS.play}</button>
+            <button type="button" class="btn btn-ghost btn-icon-sm" data-history-open="${Number(p.id)}" title="Open playlist" aria-label="Open playlist">${ICONS.open}</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    list.querySelectorAll('[data-history-open]').forEach((btn) => {
+      btn.addEventListener('click', async (e) => {
+        e.preventDefault();
+        navigate('playlist', { skipLoad: true });
+        await loadPlaylist(Number(btn.dataset.historyOpen));
+      });
+    });
+
+    list.querySelectorAll('[data-history-play]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        navigate('playlist', { skipLoad: true });
+        await loadPlaylist(Number(btn.dataset.historyPlay));
+        if (appState.playlist?.tracks?.length) {
+          window.MuscaPlayer.playAt(0);
+        }
+      });
+    });
+  }
+
+  // --- Settings View ---
+  const SETTINGS_FORM_TABS = ['jellyfin', 'youtube', 'lastfm', 'lidarr', 'discovery'];
+  const SERVICE_TABS = ['jellyfin', 'youtube', 'lastfm', 'lidarr'];
+  const SETTINGS_PUBLIC_TABS = ['history', 'library', 'account'];
+
+  function showSettingsTab(name) {
+    const isAdmin = appState.user?.role === 'admin';
+    // "Services" opens its last used sub-tab (Jellyfin, Youtube or Last.fm).
+    if (name === 'services') name = appState.servicesTab || 'jellyfin';
+    if (!isAdmin && !SETTINGS_PUBLIC_TABS.includes(name)) name = 'history';
+    const isService = SERVICE_TABS.includes(name);
+    if (isService) appState.servicesTab = name;
+    appState.settingsTab = name;
+    showNotice('settings-notice', '');
+    document.querySelectorAll('[data-settings-tab]').forEach((t) => {
+      const key = t.dataset.settingsTab;
+      const on = key === name || (key === 'services' && isService);
+      t.classList.toggle('active', on);
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+      if (on && t.closest('.settings-tabs')) t.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+    });
+    document.querySelector('.services-subtabs').classList.toggle('hidden', !isService);
+    document.querySelectorAll('[data-settings-panel]').forEach((p) => {
+      p.classList.toggle('hidden', p.dataset.settingsPanel !== name);
+    });
+    // Save buttons only make sense on the tabs that hold settings fields.
+    document.getElementById('view-settings').classList.toggle('settings-has-form', SETTINGS_FORM_TABS.includes(name));
+    if (name === 'logs') loadSyncLogs();
+    if (name === 'diagnostics' && !appState.diagRan) runDiagnostics();
+    if (name === 'history') showHistoryTab(appState.historyTab || 'playlists');
+    if (name === 'library') loadLibrary();
+  }
+
+  async function loadSettings() {
+    showSettingsTab(appState.settingsTab);
+    if (appState.user?.role !== 'admin') return; // non-admins only see the Account section
+    const { data } = await api('api/settings.php?action=get');
+    if (!data.ok) return;
+    const s = data.settings;
+    const sec = s.secrets || {};
+
+    document.getElementById('s-jf-url').value = s.jellyfin_url || '';
+    document.getElementById('s-jf-key').value = sec.jellyfin_api_key_set ? '••••••••' : '';
+    document.getElementById('s-jf-user').value = s.jellyfin_user_id || '';
+    document.getElementById('s-jf-lib').value = s.jellyfin_library_id || '';
+
+    document.getElementById('s-yt-key').value = sec.youtube_api_key_set ? '••••••••' : '';
+    document.getElementById('s-ytm-email').value = s.ytmusic_account_email || '';
+    document.getElementById('s-ytm-bridge').value = s.ytmusic_bridge_url || '';
+    document.getElementById('s-ytm-bridge-token').value = sec.ytmusic_bridge_token_set ? '••••••••' : '';
+    document.getElementById('s-ytm-cookie').value = sec.ytmusic_cookie_set ? '••••••••' : '';
+
+    document.getElementById('s-mode').value = s.discovery_mode || 'auto';
+    document.getElementById('s-lastfm-key').value = sec.lastfm_api_key_set ? '••••••••' : '';
+    document.getElementById('s-count').value = s.daily_track_count || '20';
+    document.getElementById('s-exclude-known').value = s.exclude_known_artists || '1';
+
+    document.getElementById('s-lastfm-user').value = s.lastfm_username || '';
+    document.getElementById('s-lastfm-bias').value = String(Math.round(Number(s.lastfm_bias || 0) / 10) * 10);
+    document.getElementById('s-lastfm-period').value = s.lastfm_period || 'overall';
+    renderLastFmStatus(data.lastfm);
+
+    document.getElementById('s-lidarr-url').value = s.lidarr_url || '';
+    document.getElementById('s-lidarr-key').value = sec.lidarr_api_key_set ? '••••••••' : '';
+    document.getElementById('s-lidarr-user').value = s.lidarr_username || '';
+    document.getElementById('s-lidarr-pass').value = sec.lidarr_password_set ? '••••••••' : '';
+    document.getElementById('s-lidarr-search').value = s.lidarr_search_on_add === '0' ? '0' : '1';
+    appState.lidarrSaved = {
+      root: s.lidarr_root_folder || '',
+      quality: s.lidarr_quality_profile || '',
+      meta: s.lidarr_metadata_profile || '',
+    };
+    fillLidarrOptions(null);
+    const lidarrReady = !!s.lidarr_url && sec.lidarr_api_key_set;
+    document.getElementById('lidarr-status').textContent = lidarrReady
+      ? `Set up for ${s.lidarr_url}. Test the connection to choose a root folder and profiles.`
+      : 'Not connected. Enter the server URL and API key, then save.';
+    if (lidarrReady) testLidarr(false);
+
+    loadUsers();
+  }
+
+  function renderLastFmStatus(st) {
+    const el = document.getElementById('lastfm-status');
+    const btn = document.getElementById('lastfm-sync-btn');
+    if (!el) return;
+    btn.disabled = !st?.username;
+    if (!st?.username) {
+      el.textContent = 'Not connected. Enter a username and save.';
+    } else if (!st.has_key) {
+      el.textContent = `${st.username}: add a Last.fm API key to read listening history.`;
+    } else if (!st.count) {
+      el.textContent = `${st.username}: no artists loaded yet. Press Refresh.`;
+    } else {
+      const range = { overall: 'all time', '12month': 'last year', '1month': 'last month' }[st.period] || 'all time';
+      el.textContent = `${st.username}: ${st.count.toLocaleString()} artists (${range}) · updated ${formatDate(st.synced_at)}`;
+    }
+  }
+
+  async function syncLastFm() {
+    const btn = document.getElementById('lastfm-sync-btn');
+    btn.disabled = true;
+    showNotice('settings-notice', 'Loading Last.fm listening history...');
+    const { data } = await api('api/settings.php?action=lastfm_sync', { method: 'POST', body: {} });
+    btn.disabled = false;
+    if (data.lastfm) renderLastFmStatus(data.lastfm);
+    showNotice('settings-notice', data.ok
+      ? `Loaded ${Number(data.count).toLocaleString()} artists from Last.fm.`
+      : (data.error || 'Could not load Last.fm data.'));
+  }
+
+  async function saveSettings(e) {
+    if (e) e.preventDefault();
+    const payload = {
+      jellyfin_url: document.getElementById('s-jf-url').value.trim(),
+      jellyfin_api_key: document.getElementById('s-jf-key').value.trim(),
+      jellyfin_user_id: document.getElementById('s-jf-user').value.trim(),
+      jellyfin_library_id: document.getElementById('s-jf-lib').value.trim(),
+      youtube_api_key: document.getElementById('s-yt-key').value.trim(),
+      ytmusic_account_email: document.getElementById('s-ytm-email').value.trim(),
+      ytmusic_bridge_url: document.getElementById('s-ytm-bridge').value.trim(),
+      ytmusic_bridge_token: document.getElementById('s-ytm-bridge-token').value.trim(),
+      ytmusic_cookie: document.getElementById('s-ytm-cookie').value.trim(),
+      discovery_mode: document.getElementById('s-mode').value,
+      lastfm_api_key: document.getElementById('s-lastfm-key').value.trim(),
+      lastfm_username: document.getElementById('s-lastfm-user').value.trim(),
+      lastfm_bias: document.getElementById('s-lastfm-bias').value,
+      lastfm_period: document.getElementById('s-lastfm-period').value,
+      lidarr_url: document.getElementById('s-lidarr-url').value.trim(),
+      lidarr_api_key: document.getElementById('s-lidarr-key').value.trim(),
+      lidarr_username: document.getElementById('s-lidarr-user').value.trim(),
+      lidarr_password: document.getElementById('s-lidarr-pass').value,
+      lidarr_root_folder: document.getElementById('s-lidarr-root').value,
+      lidarr_quality_profile: document.getElementById('s-lidarr-quality').value,
+      lidarr_metadata_profile: document.getElementById('s-lidarr-meta').value,
+      lidarr_search_on_add: document.getElementById('s-lidarr-search').value,
+      daily_track_count: document.getElementById('s-count').value,
+      exclude_known_artists: document.getElementById('s-exclude-known').value,
+    };
+
+    const { data } = await api('api/settings.php?action=save', {
+      method: 'POST',
+      body: payload,
+    });
+    if (!data.ok) {
+      showNotice('settings-notice', data.error || 'Failed to save settings.');
+      return;
+    }
+    if (data.lastfm) renderLastFmStatus(data.lastfm);
+    appState.lidarrSaved = {
+      root: data.settings?.lidarr_root_folder || '',
+      quality: data.settings?.lidarr_quality_profile || '',
+      meta: data.settings?.lidarr_metadata_profile || '',
+    };
+    loadLidarrState();
+    const sync = data.lastfm_sync;
+    if (sync && !sync.ok) {
+      showNotice('settings-notice', `Settings saved. Last.fm: ${sync.error}`);
+    } else if (sync && sync.ok) {
+      showNotice('settings-notice', `Settings saved. Loaded ${Number(sync.count).toLocaleString()} artists from Last.fm.`);
+    } else {
+      showNotice('settings-notice', 'Settings saved and secrets encrypted.');
+    }
+  }
+
+  /** Fills the root folder and profile menus; keeps the saved choice even before Lidarr answers. */
+  function fillLidarrOptions(info) {
+    const saved = appState.lidarrSaved || {};
+    const fill = (id, defLabel, items, savedVal) => {
+      const sel = document.getElementById(id);
+      const cur = sel.value || savedVal;
+      sel.innerHTML = '';
+      sel.add(new Option(defLabel, ''));
+      (items || []).forEach((it) => sel.add(new Option(it.label, it.value)));
+      if (cur && ![...sel.options].some((o) => o.value === cur)) sel.add(new Option(`${cur} (saved)`, cur));
+      sel.value = cur || '';
+    };
+    fill('s-lidarr-root', 'Lidarr default', info?.root_folders?.map((r) => ({ value: r.path, label: r.name ? `${r.name} (${r.path})` : r.path })), saved.root);
+    fill('s-lidarr-quality', 'Root folder default', info?.quality_profiles?.map((p) => ({ value: String(p.id), label: p.name })), saved.quality);
+    fill('s-lidarr-meta', 'Root folder default', info?.metadata_profiles?.map((p) => ({ value: String(p.id), label: p.name })), saved.meta);
+  }
+
+  async function testLidarr(saveFirst = true) {
+    const status = document.getElementById('lidarr-status');
+    if (saveFirst) await saveSettings();
+    status.textContent = 'Connecting to Lidarr...';
+    const { data } = await api('api/settings.php?action=test_lidarr', { method: 'POST', body: {} });
+    if (!data.ok) {
+      status.textContent = data.error || 'Could not connect to Lidarr.';
+      return;
+    }
+    fillLidarrOptions(data);
+    status.textContent = `Connected to Lidarr ${data.version} · ${data.root_folders.length} root folder${data.root_folders.length === 1 ? '' : 's'}.`;
+  }
+
+  async function testJellyfin() {
+    await saveSettings();
+    showNotice('settings-notice', 'Testing Jellyfin connection...');
+    const { data } = await api('api/settings.php?action=test_jellyfin', { method: 'POST', body: {} });
+    if (!data.ok) {
+      showNotice('settings-notice', data.error || 'Jellyfin connection failed.');
+      return;
+    }
+    showNotice('settings-notice', `Connected to Jellyfin: ${data.server_name} (v${data.version})`);
+  }
+
+  async function loadUsers() {
+    const { data } = await api('api/auth.php?action=users');
+    if (!data.ok) return;
+    const container = document.getElementById('users-list');
+    container.innerHTML = (data.users || []).map((u) => {
+      const isSelf = Number(u.id) === Number(appState.user?.id);
+      const status = Number(u.is_active) === 1 ? 'ACTIVE' : 'DISABLED';
+      return `
+        <div class="user-row">
+          <div class="track-title">${escapeHtml(u.username)}${isSelf ? ' (you)' : ''}</div>
+          <div class="mono-xs muted">${escapeHtml(u.role)}</div>
+          <div class="mono-xs muted">${status}</div>
+          <div class="track-actions">
+            ${!isSelf ? `<button type="button" class="btn btn-ghost btn-sm" data-toggle-user="${u.id}">${Number(u.is_active) === 1 ? 'Disable' : 'Enable'}</button>` : ''}
+            ${!isSelf ? `<button type="button" class="btn btn-ghost btn-sm" data-delete-user="${u.id}">Remove</button>` : ''}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    container.querySelectorAll('[data-toggle-user]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        await api('api/auth.php?action=toggle_user', { method: 'POST', body: { id: Number(btn.dataset.toggleUser) } });
+        loadUsers();
+      });
+    });
+    container.querySelectorAll('[data-delete-user]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        await api('api/auth.php?action=delete_user', { method: 'POST', body: { id: Number(btn.dataset.deleteUser) } });
+        loadUsers();
+      });
+    });
+  }
+
+  // Header shadow: none at the top, fades in over the first ~90px of scrolling.
+  function updateHeaderShadow() {
+    const bar = document.getElementById('topbar');
+    if (!bar) return;
+    const y = window.scrollY || document.documentElement.scrollTop || 0;
+    const t = Math.min(1, Math.max(0, (y - 6) / 90));
+    bar.style.setProperty('--hdr-shadow', t.toFixed(3));
+  }
+  window.addEventListener('scroll', updateHeaderShadow, { passive: true });
+  document.addEventListener('DOMContentLoaded', updateHeaderShadow);
+
+  document.addEventListener('DOMContentLoaded', boot);
+})();

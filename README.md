@@ -1,0 +1,165 @@
+<p align="center">
+  <img src="assets/img/logo-mark.svg" width="44" alt="Musca logo">
+</p>
+<h1 align="center">MUSCA</h1>
+
+> [!WARNING]
+> **Coded with AI agent (Claude), use at your own risk. Provided for educational research. No warranties are provided.**
+
+[![CC BY-SA 4.0](https://i.creativecommons.org/l/by-sa/4.0/88x31.png)](https://creativecommons.org/licenses/by-sa/4.0/)
+
+Musca is a small self-hosted web app that turns your Jellyfin music library into a daily discovery playlist. It learns what you already own, finds similar artists you don't have yet, checks each song really plays, and plays them in the browser. It runs on ordinary PHP hosting, with no cron job, no background worker and no Spotify account.
+
+![The playlist screen with a track playing](screenshots/playlist.png)
+
+More screenshots are in the [`screenshots/`](screenshots/) folder.
+
+---
+
+## Features
+
+### Discovery playlist
+- **Daily playlist:** the first visit of a new day (UTC) builds a fresh playlist automatically. The **Generate** button builds another at any time.
+- **New artists first:** recommendations favour artists that are *not* already in your Jellyfin library. Each row says which of your artists it is similar to.
+- **Several recommendation sources:** Last.fm similar artists (with a free API key), Deezer related artists and ListenBrainz / MusicBrainz (no key needed). **Auto** tries them in that order.
+- **Last.fm bias (optional):** reads a Last.fm profile's most played artists and uses them to choose which artists seed the recommendations, from 0% to 100%.
+- **Playback check:** a new song only joins the playlist after your browser has played a short test of it. Songs that can't be played are replaced automatically.
+- **Works on cheap hosting:** generation runs in steps of about 60 seconds, so it stays under proxy time limits (for example Cloudflare's 100 seconds).
+
+### Player
+- Plays through the YouTube embed (YouTube Music "Topic" tracks first), with a Spotify embed as a last resort. No YouTube or Spotify account is needed to listen.
+- Desktop player bar with a seek bar you can drag, volume, and album art that enlarges on hover.
+- Full-screen **Now Playing** screen on phones: swipe down to close, drag to seek.
+- **Keyboard (desktop):** <kbd>Space</kbd> plays and pauses, <kbd>←</kbd> / <kbd>→</kbd> go to the previous and next track.
+- **System media controls:** the browser and the operating system show the track, artist and cover. Media keys and lock-screen controls work.
+- The playing row shows a play / pause button in place of its track number.
+- Songs that stop working are shown greyed out and skipped instead of being deleted.
+
+### Blacklist
+- The ban button in the player offers **Disable track** or **Ban artist**. Blacklisted songs are greyed out, skipped, and never suggested again.
+- **Settings › History › Blacklist** lists every entry, with buttons to enable or unban.
+
+### Lidarr (optional)
+- Connects to a self-hosted [Lidarr](https://lidarr.audio/). The **add** button in the player sends the playing artist to Lidarr, monitored, so their albums can be fetched.
+- Shows a check mark when the artist is already in Lidarr. You choose the root folder, quality and metadata profiles, and whether Lidarr searches for missing albums straight away.
+
+### Library and history
+- **Jellyfin index:** a weekly scan of your Jellyfin music library (artists, tracks, genres), refreshed automatically when you visit after 7 days. Browse it in **Settings › Library**, sorted by tracks or by Last.fm plays.
+- **Playlist history:** every generated playlist, ready to replay, plus **Export CSV** of all playlists.
+
+### Administration
+- Several user accounts with an admin role. There is no public sign-up: the admin adds users.
+- **Diagnostics** checks the server, Jellyfin, YouTube, Last.fm, the recommendation services and playback in your browser.
+- **Logs** of library syncs.
+- Installable as a web app (manifest and icons), with a mobile-friendly layout.
+
+## Screenshots
+
+All taken at 1280 × 960 with the settings fields left empty. Open the [`screenshots/`](screenshots/) folder to see them all:
+
+| Screen | File |
+| --- | --- |
+| Playlist, with a track playing | [playlist.png](screenshots/playlist.png) |
+| Blacklist choice from the player | [blacklist-popover.png](screenshots/blacklist-popover.png) |
+| Playlist history | [history.png](screenshots/history.png) |
+| Blacklist list | [blacklist.png](screenshots/blacklist.png) |
+| Jellyfin library index | [library.png](screenshots/library.png) |
+| Last.fm settings | [services-lastfm.png](screenshots/services-lastfm.png) |
+| Lidarr settings | [services-lidarr.png](screenshots/services-lidarr.png) |
+| Discovery settings | [discovery.png](screenshots/discovery.png) |
+
+## Requirements
+
+**Server**
+- PHP **8.1 or newer** with these extensions: `pdo_sqlite` (or `pdo_mysql`), `curl`, `openssl`, `mbstring`, `json`.
+- Apache (a `.htaccess` is included) or nginx (see [`nginx.conf.example`](nginx.conf.example)).
+- **HTTPS.** Passwords and API keys pass through the browser.
+- The server must be able to make outgoing HTTPS requests.
+- SQLite works with no setup. MySQL / MariaDB is optional.
+- PHP must be allowed to run for at least 150 seconds (`set_time_limit`). Each generation step uses about 60.
+
+**Services**
+- A **Jellyfin** server with a music library, and a Jellyfin **API key**.
+- A **YouTube Data API v3 key** (free, from the Google Cloud console), or a self-hosted ytmusicapi bridge. Musca needs one of them to find playable videos.
+- Optional:
+  - a **Last.fm API key** and username;
+  - a **Lidarr** server and API key;
+  - a self-hosted **ytmusicapi** bridge (in place of, or as well as, the YouTube key).
+
+**Browser**
+- A current desktop or mobile browser. The site must be served from a real domain: YouTube often refuses to embed videos on `localhost` or a bare IP address (error 150 / 153).
+
+## Installation
+
+1. **Copy the files** to your web server, either at the web root or in a subfolder (for example `/musca/`). Musca detects its own path.
+2. **Protect the private folders.** Follow [Security notices](#security-notices) below before going further. At least:
+   - **Apache:** the included `.htaccess` files block `app/`, `config/` and `data/`. Make sure `AllowOverride` lets them work.
+   - **nginx:** add the `deny` rule from [`nginx.conf.example`](nginx.conf.example). nginx ignores `.htaccess`.
+   - Better: move the data folder outside the web root and set `MUSCA_DATA_DIR` (see step 4).
+3. **Make the data folder writable** by the web server user, for example `chmod 750 data`. Musca creates the SQLite database and an encryption key file (`.app_key`) there.
+4. **Optional configuration** through environment variables (or by editing [`config/config.php`](config/config.php)):
+
+   | Variable | Purpose |
+   | --- | --- |
+   | `MUSCA_DATA_DIR` | Path of the private data folder (default: `data/` next to the app) |
+   | `MUSCA_APP_KEY` | 64 hex characters. Fixed encryption key, instead of the `.app_key` file |
+   | `MUSCA_DB_DRIVER` | `sqlite` (default) or `mysql` |
+   | `MUSCA_MYSQL_HOST`, `MUSCA_MYSQL_PORT`, `MUSCA_MYSQL_DB`, `MUSCA_MYSQL_USER`, `MUSCA_MYSQL_PASS` | MySQL / MariaDB connection |
+
+5. **Create the admin account straight away.** Open the site: the first visitor is asked to create the administrator.
+6. **Connect the services** in **Settings › Services**:
+   - **Jellyfin:** server URL and API key, then **Test Connection**.
+   - **Youtube:** YouTube Data API v3 key.
+   - **Last.fm** (optional): username and API key.
+   - **Lidarr** (optional): server URL and API key, then **Test connection** and choose the root folder and profiles.
+7. **Index your library:** **Settings › Library › Sync Now**.
+8. **Check everything:** **Settings › Diagnostics**.
+9. **Generate** your first playlist. Keep the tab open and in front while the playback check runs.
+10. Add more people in **Settings › Users** if you like.
+
+### Updating
+Replace the code files and keep your data folder. The database schema updates itself on the next visit.
+
+## Security notices
+
+Musca has **not** had a security review. It was written with an AI agent, so read the code before you trust it with anything important. Watch out for these in particular:
+
+- **The data folder holds everything secret.** It contains the SQLite database (users, password hashes, encrypted service keys, listening history) **and** the `.app_key` file that decrypts those keys. If the web server serves this folder, anyone can download both and read every stored secret.
+  - nginx ignores `.htaccess`: add the `deny` rule.
+  - Check the folder is protected: requesting `https://your-site/musca/data/.app_key` must return **403** or **404**.
+  - Safest: keep the folder outside the web root (`MUSCA_DATA_DIR`), and supply the key with `MUSCA_APP_KEY` instead of a file.
+  - If it was ever exposed, rotate **all** stored keys: Jellyfin, YouTube, Last.fm, Lidarr and any cookie.
+- **Encryption only helps if the key is kept apart.** Stored keys are encrypted with AES-256-GCM. While the key file sits next to the database, someone who copies the folder gets both.
+- **First visitor becomes admin.** A fresh install lets whoever opens it first create the administrator account, so create yours immediately after uploading.
+- **YouTube Music cookie (optional):** pasting a YouTube Music cookie or headers gives Musca a **full Google session** for that account. Avoid it, or use a separate throwaway account.
+- **Lidarr:**
+  - The Lidarr API key gives full control of Lidarr.
+  - The add button can start downloads, using disk space and bandwidth.
+  - The optional username and password are sent as HTTP Basic authentication with every request, so use an `https://` Lidarr URL.
+  - Only admins see the button.
+- **Admins choose where the server connects.** The Jellyfin, Lidarr and bridge URLs are fetched by the server itself, so an admin can make it contact any address, including ones on your internal network. Only give the admin role to people you trust.
+- **Shared data between users:** the blacklist, playlists and history are shared by every account. Any user can blacklist a track or ban an artist for everyone.
+- **Third parties see what you look up.** Artist and track names are sent to Deezer, ListenBrainz, MusicBrainz, Last.fm, YouTube, song.link (Odesli) and Spotify oEmbed, together with your server's IP address. Playback loads YouTube's and Spotify's embedded players in your browser, along with their cookies and tracking.
+- **Sign-in limit per IP address:** 5 failed sign-ins lock that IP address out for 5 minutes. Behind a proxy or CDN, check that PHP sees the visitors' real addresses. Otherwise everyone shares the limit.
+- **Exports and diagnostics reveal details.** The CSV export contains your listening history. The Diagnostics page shows server details. Both are only for signed-in users and admins: don't publish their output.
+- **Embedding and terms of service:** you are responsible for using YouTube, Spotify, Last.fm and the other services within their terms.
+
+## Project layout
+
+```
+api/            JSON endpoints (auth, playlist, library, settings, diagnostics, lidarr)
+app/            PHP classes: recommendation engine, source resolver, Jellyfin / Last.fm / Lidarr clients, schema, crypto
+assets/         CSS, JavaScript (app.js, player.js) and icons
+config/         config.php: data folder, database, session and key settings
+data/           private: database and encryption key (created at runtime, never commit it)
+screenshots/    screenshots for this README
+index.php       the single-page app
+```
+
+## License
+
+[![CC BY-SA 4.0](https://i.creativecommons.org/l/by-sa/4.0/88x31.png)](https://creativecommons.org/licenses/by-sa/4.0/)
+
+This work is licensed under a [Creative Commons Attribution-ShareAlike 4.0 International License](https://creativecommons.org/licenses/by-sa/4.0/). You may share and adapt it, also commercially, if you give credit and release your changes under the same license. The full text is in [`LICENSE`](LICENSE).
+
+Third-party names (Jellyfin, YouTube, Spotify, Last.fm, Lidarr, Deezer, ListenBrainz, MusicBrainz) belong to their owners. Musca is not affiliated with any of them.

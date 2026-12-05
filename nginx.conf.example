@@ -1,0 +1,30 @@
+# Example Nginx rules for Musca installed in /musca/ (change the path to match yours).
+# The deny rule matters: nginx ignores .htaccess, so without it the data folder
+# (database and encryption key) can be downloaded.
+server {
+    listen 443 ssl http2;
+    server_name example.com;
+    root /var/www/html;
+    index index.php;
+
+    # Block direct access to internal folders & sensitive files anywhere
+    location ~ ^/musca/(app|config|data[^/]*)/ {
+        deny all;
+        return 403;
+    }
+
+    location ~ /\.(?!well-known) {
+        deny all;
+        return 403;
+    }
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+
+    location ~ \.php$ {
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        fastcgi_pass unix:/run/php/php8.3-fpm.sock;
+    }
+}
