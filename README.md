@@ -10,6 +10,8 @@
 
 Musca is a small self-hosted web app that turns your Jellyfin music library into a daily discovery playlist. It learns what you already own, finds similar artists you don't have yet, checks each song really plays, and plays them in the browser. It runs on ordinary PHP hosting, with no cron job, no background worker and no Spotify account.
 
+Works great on mobile too.
+
 ![The playlist screen with a track playing](screenshots/playlist.png)
 
 More screenshots are in the [`screenshots/`](screenshots/) folder.
