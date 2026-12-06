@@ -10,8 +10,6 @@
 
 Musca is a small self-hosted web app that turns your Jellyfin music library into a daily discovery playlist. It learns what you already own, finds similar artists you don't have yet, checks each song really plays, and plays them in the browser. It runs on ordinary PHP hosting, with no cron job, no background worker and no Spotify account.
 
-Works great on mobile too.
-
 ![The playlist screen with a track playing](screenshots/playlist.png)
 
 More screenshots are in the [`screenshots/`](screenshots/) folder.
@@ -45,6 +43,13 @@ More screenshots are in the [`screenshots/`](screenshots/) folder.
 - Connects to a self-hosted [Lidarr](https://lidarr.audio/). The **add** button in the player sends the playing artist to Lidarr, monitored, so their albums can be fetched.
 - Shows a check mark when the artist is already in Lidarr. You choose the root folder, quality and metadata profiles, and whether Lidarr searches for missing albums straight away.
 
+### YouTube Music (optional)
+- Copies each new playlist into a connected YouTube account, as a private (or unlisted) playlist, so it can be played in the **YouTube Music app**. With YouTube Premium that includes background play and playback with the phone locked.
+- With sending on, every playlist generated from then on is sent automatically as soon as it's ready, **once**: a playlist already sent is never sent again, even with several tabs or users open.
+- A **YouTube Music** button on the playlist opens it there. Playlists made before sending was turned on get a **Send to YouTube** button under the playlist.
+- Tracks you blacklist later are removed from the YouTube copy.
+- Turned on or off in **Settings › Services › Youtube** ("Send New Playlists").
+
 ### Library and history
 - **Jellyfin index:** a weekly scan of your Jellyfin music library (artists, tracks, genres), refreshed automatically when you visit after 7 days. Browse it in **Settings › Library**, sorted by tracks or by Last.fm plays.
 - **Playlist history:** every generated playlist, ready to replay, plus **Export CSV** of all playlists.
@@ -52,7 +57,7 @@ More screenshots are in the [`screenshots/`](screenshots/) folder.
 ### Administration
 - Several user accounts with an admin role. There is no public sign-up: the admin adds users.
 - **Diagnostics** checks the server, Jellyfin, YouTube, Last.fm, the recommendation services and playback in your browser.
-- **Logs** of library syncs.
+- **Logs** of library syncs and of errors reaching outside services (Jellyfin, YouTube, Last.fm, the recommendation engines, Lidarr, Google sign-in), with repeats counted on one line. Clear them all, or only entries older than a day.
 - Installable as a web app (manifest and icons), with a mobile-friendly layout.
 
 ## Screenshots
@@ -86,7 +91,8 @@ All taken at 1280 × 960 with the settings fields left empty. Open the [`screens
 - Optional:
   - a **Last.fm API key** and username;
   - a **Lidarr** server and API key;
-  - a self-hosted **ytmusicapi** bridge (in place of, or as well as, the YouTube key).
+  - a self-hosted **ytmusicapi** bridge (in place of, or as well as, the YouTube key);
+  - a **Google OAuth client** (type "Web application", YouTube Data API v3 enabled) to send playlists to YouTube Music.
 
 **Browser**
 - A current desktop or mobile browser. The site must be served from a real domain: YouTube often refuses to embed videos on `localhost` or a bare IP address (error 150 / 153).
@@ -114,6 +120,11 @@ All taken at 1280 × 960 with the settings fields left empty. Open the [`screens
    - **Youtube:** YouTube Data API v3 key.
    - **Last.fm** (optional): username and API key.
    - **Lidarr** (optional): server URL and API key, then **Test connection** and choose the root folder and profiles.
+   - **Send playlists to YouTube Music** (optional), under Youtube:
+     1. In the [Google Cloud console](https://console.cloud.google.com/), enable the YouTube Data API v3 and create an OAuth client of type "Web application".
+     2. Add the **Redirect URI** that Musca shows to the client's "Authorized redirect URIs".
+     3. On the OAuth consent screen, add the Google account you'll connect as a test user.
+     4. Enter the client ID and secret in Musca, press **Connect YouTube account**, and set **Send New Playlists** to On.
 7. **Index your library:** **Settings › Library › Sync Now**.
 8. **Check everything:** **Settings › Diagnostics**.
 9. **Generate** your first playlist. Keep the tab open and in front while the playback check runs.
@@ -139,6 +150,12 @@ Musca has **not** had a security review. It was written with an AI agent, so rea
   - The add button can start downloads, using disk space and bandwidth.
   - The optional username and password are sent as HTTP Basic authentication with every request, so use an `https://` Lidarr URL.
   - Only admins see the button.
+- **YouTube account connection:**
+  - Connecting gives Musca permission to **manage the whole YouTube account**: Google offers no narrower permission for creating playlists. The sign-in is kept, encrypted, in the data folder.
+  - Use an account you're comfortable with, and disconnect it in Musca (or at [myaccount.google.com/permissions](https://myaccount.google.com/permissions)) when you no longer use it.
+  - While your Google app is in "Testing" mode, Google ends the sign-in after **7 days**. Musca then asks you to connect again.
+  - Every signed-in Musca user can send playlists to the connected account.
+  - YouTube's free API allowance is 10,000 units a day. Adding one song costs 50, so a 40-song playlist uses about 2,050.
 - **Admins choose where the server connects.** The Jellyfin, Lidarr and bridge URLs are fetched by the server itself, so an admin can make it contact any address, including ones on your internal network. Only give the admin role to people you trust.
 - **Shared data between users:** the blacklist, playlists and history are shared by every account. Any user can blacklist a track or ban an artist for everyone.
 - **Third parties see what you look up.** Artist and track names are sent to Deezer, ListenBrainz, MusicBrainz, Last.fm, YouTube, song.link (Odesli) and Spotify oEmbed, together with your server's IP address. Playback loads YouTube's and Spotify's embedded players in your browser, along with their cookies and tracking.
@@ -149,8 +166,8 @@ Musca has **not** had a security review. It was written with an AI agent, so rea
 ## Project layout
 
 ```
-api/            JSON endpoints (auth, playlist, library, settings, diagnostics, lidarr)
-app/            PHP classes: recommendation engine, source resolver, Jellyfin / Last.fm / Lidarr clients, schema, crypto
+api/            JSON endpoints (auth, playlist, library, settings, diagnostics, lidarr, youtube)
+app/            PHP classes: recommendation engine, source resolver, Jellyfin / Last.fm / Lidarr / YouTube clients, schema, crypto
 assets/         CSS, JavaScript (app.js, player.js) and icons
 config/         config.php: data folder, database, session and key settings
 data/           private: database and encryption key (created at runtime, never commit it)

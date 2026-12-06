@@ -62,7 +62,11 @@ final class JellyfinClient
     {
         $path = '/' . ltrim($path, '/');
         $url = $baseUrl . $path . ($query ? ('?' . http_build_query($query)) : '');
-        $res = HttpClient::getJson($url, $this->authHeaders($apiKey), $timeout);
+        // A 401 here may only mean a proxy dropped the auth headers: the retry below decides.
+        $res = HttpClient::quietly(fn() => HttpClient::getJson($url, $this->authHeaders($apiKey), $timeout));
+        if ($res['status'] !== 401 && ServiceLog::isProblem($url, (int)$res['status'], $res['error'])) {
+            ServiceLog::record($url, (int)$res['status'], $res['error'], $res['json']);
+        }
 
         if ($res['status'] === 401) {
             $queryWithKey = array_merge($query, ['api_key' => trim($apiKey)]);

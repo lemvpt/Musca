@@ -140,7 +140,27 @@ if ($action === 'logs' && $method === 'GET') {
         'SELECT id, sync_type, status, items_indexed, artists_indexed, message, started_at, finished_at
          FROM sync_logs ORDER BY id DESC LIMIT 50'
     )->fetchAll();
-    App::jsonResponse(['ok' => true, 'logs' => $logs]);
+    App::jsonResponse(['ok' => true, 'logs' => $logs, 'errors' => \Musca\ServiceLog::recent(100)]);
+}
+
+// Clear the service errors and the sync log: everything, or entries older than a day.
+if ($action === 'logs_clear' && $method === 'POST') {
+    App::requireAdmin();
+    App::requireCsrf();
+    $body = App::readJsonBody();
+    if (($body['scope'] ?? '') === 'all') {
+        $errors = App::$pdo->exec('DELETE FROM service_log');
+        $syncs = App::$pdo->exec("DELETE FROM sync_logs WHERE status <> 'running'");
+    } else {
+        $cutoff = gmdate('c', time() - 86400);
+        $e = App::$pdo->prepare('DELETE FROM service_log WHERE last_at < :c');
+        $e->execute([':c' => $cutoff]);
+        $s = App::$pdo->prepare("DELETE FROM sync_logs WHERE started_at < :c AND status <> 'running'");
+        $s->execute([':c' => $cutoff]);
+        $errors = $e->rowCount();
+        $syncs = $s->rowCount();
+    }
+    App::jsonResponse(['ok' => true, 'removed' => (int)$errors + (int)$syncs]);
 }
 
 if ($action === 'history' && $method === 'GET') {

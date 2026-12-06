@@ -15,6 +15,8 @@ final class SettingsRepo
         'lastfm_api_key',
         'lidarr_api_key',
         'lidarr_password',
+        'youtube_oauth_client_secret',
+        'youtube_refresh_token',
     ];
 
     public const PUBLIC_KEYS = [
@@ -37,6 +39,12 @@ final class SettingsRepo
         'lidarr_quality_profile',
         'lidarr_metadata_profile',
         'lidarr_search_on_add',
+        'youtube_oauth_client_id',
+        'youtube_export_enabled',
+        'youtube_export_privacy',
+        'youtube_channel_title',
+        'youtube_oauth_error',
+        'youtube_export_since',
     ];
 
     private PDO $pdo;

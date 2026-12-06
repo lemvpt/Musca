@@ -5,6 +5,21 @@ namespace Musca;
 
 final class HttpClient
 {
+    /** While true, failed requests are not written to the service log (expected failures). */
+    private static bool $quiet = false;
+
+    /** Runs $fn without logging failures, for requests that are allowed to fail. */
+    public static function quietly(callable $fn)
+    {
+        $was = self::$quiet;
+        self::$quiet = true;
+        try {
+            return $fn();
+        } finally {
+            self::$quiet = $was;
+        }
+    }
+
     public static function request(
         string $method,
         string $url,
@@ -42,10 +57,17 @@ final class HttpClient
         $err = curl_error($ch);
 
         if ($response === false) {
-            return ['status' => $status, 'body' => '', 'json' => null, 'error' => $err ?: 'HTTP request failed'];
+            $err = $err ?: 'HTTP request failed';
+            if (!self::$quiet) {
+                ServiceLog::record($url, $status, $err, null);
+            }
+            return ['status' => $status, 'body' => '', 'json' => null, 'error' => $err];
         }
 
         $decoded = json_decode((string)$response, true);
+        if (!self::$quiet && ServiceLog::isProblem($url, $status, null)) {
+            ServiceLog::record($url, $status, null, is_array($decoded) ? $decoded : null);
+        }
         return [
             'status' => $status,
             'body' => (string)$response,

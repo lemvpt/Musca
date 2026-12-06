@@ -2083,3 +2083,69 @@ body.np-open {
     font-size: 15px;
   }
 }
+
+/* ---------- YouTube Music export (Services › Youtube) ---------- */
+.yt-export-head {
+  margin-top: 40px;
+  padding-top: 32px;
+  border-top: 1px solid var(--hairline);
+}
+
+#s-yt-redirect {
+  color: var(--muted);
+}
+
+/* ---------- Logs: service errors ---------- */
+.log-error-row {
+  justify-content: flex-start;
+}
+
+.log-error-row > span:first-child {
+  flex: 0 0 200px;
+}
+
+.log-error-row > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.log-service {
+  color: var(--fail);
+  font-weight: 500;
+  margin-right: 8px;
+}
+
+#service-errors,
+#settings-logs {
+  border-top: 1px solid var(--hairline);
+  margin-top: 16px;
+}
+
+.log-sync-head {
+  margin-top: 48px;
+}
+
+@media (max-width: 760px) {
+  .log-error-row > span:first-child {
+    flex: none;
+  }
+}
+
+/* Send to YouTube, under the engine / seeds lines */
+.playlist-yt {
+  padding: 16px var(--row-pad-x) 0;
+}
+
+.playlist-yt:not(:has(#pl-ytsend:not(.hidden))) {
+  display: none;
+}
+
+/* Icon-only button the height of the small buttons beside it */
+.btn-square,
+.playlist-actions .btn-square {
+  width: var(--ctl-h-sm);
+  min-width: 0;
+  padding: 0;
+  flex: none;
+  justify-content: center;
+}

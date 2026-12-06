@@ -226,6 +226,23 @@
     document.body.classList.toggle('is-admin', appState.user.role === 'admin');
     loadLidarrState();
 
+    // Back from Google sign-in (?yt=...): open Services › Youtube and say how it went.
+    const ytResult = new URLSearchParams(window.location.search).get('yt');
+    if (ytResult) {
+      history.replaceState(null, '', window.location.pathname);
+      appState.settingsTab = 'youtube';
+      appState.pendingSettingsNotice = {
+        connected: 'YouTube account connected.',
+        no_client: 'Enter the OAuth client ID and secret, then connect.',
+        signed_out: 'Sign in to Musca as an admin, then connect again.',
+        bad_state: 'The sign-in link expired. Connect again.',
+        denied: 'Google sign-in was cancelled.',
+        failed: 'Could not connect the YouTube account.',
+      }[ytResult] || '';
+      navigate('settings');
+      return;
+    }
+
     // Always open on the playlist, whatever page was open last time.
     navigate('playlist');
   }
@@ -361,8 +378,16 @@
     document.getElementById('settings-form').addEventListener('submit', saveSettings);
     document.getElementById('test-jellyfin-btn').addEventListener('click', testJellyfin);
     document.getElementById('lidarr-test-btn').addEventListener('click', () => testLidarr(true));
+    document.getElementById('yt-connect-btn').addEventListener('click', connectYouTube);
+    document.getElementById('yt-disconnect-btn').addEventListener('click', disconnectYouTube);
+    document.getElementById('pl-ytsend').addEventListener('click', () => {
+      if (appState.playlist) sendToYouTube(appState.playlist.id);
+    });
     document.getElementById('lastfm-sync-btn').addEventListener('click', syncLastFm);
     document.getElementById('diag-run').addEventListener('click', runDiagnostics);
+    document.querySelectorAll('[data-logs-clear]').forEach((b) => {
+      b.addEventListener('click', () => clearLogs(b.dataset.logsClear));
+    });
     document.getElementById('lib-sort').addEventListener('change', (e) => {
       appState.libSort = e.target.value;
       appState.libPage = 1;
@@ -473,10 +498,77 @@
 
   function renderPlaylistHeader(pl) {
     document.getElementById('pl-title').textContent = playlistTitle(pl);
+    renderYouTubeButtons(pl);
     const seedsText = (pl.seeds || []).join(', ');
     document.getElementById('pl-meta').innerHTML =
       `<div><span class="playlist-footer-label">Engine</span> ${escapeHtml(pl.engine_used || '—')}</div>`
       + (seedsText ? `<div><span class="playlist-footer-label">Seeds</span> ${escapeHtml(seedsText)}</div>` : '');
+  }
+
+  // --- YouTube Music: copy playlists into the connected YouTube account ---
+  function renderYouTubeButtons(pl) {
+    const open = document.getElementById('pl-ytmusic');
+    const send = document.getElementById('pl-ytsend');
+    if (!open || !send) return;
+    const ytId = pl?.yt_playlist_id || '';
+    open.classList.toggle('hidden', !ytId);
+    if (ytId) open.href = `https://music.youtube.com/playlist?list=${encodeURIComponent(ytId)}`;
+    const hasTracks = visibleTracks(pl).some((t) => !isUnplayable(t));
+    const sent = !!pl?.yt_synced_at;
+    send.classList.toggle('hidden', !!(!appState.ytExport || sent || !hasTracks || appState.isGenerating || appState.ytSending));
+  }
+
+  /**
+   * With sending on, a finished playlist made since sending was turned on goes to YouTube
+   * once, whichever tab or user sees it first. The server refuses a second send.
+   */
+  function maybeAutoSend(pl) {
+    if (!appState.ytExport || !pl || pl.yt_synced_at || appState.isGenerating) return;
+    if ((pl.tracks || []).some((t) => t.play_state === 'pending')) return;
+    if (!visibleTracks(pl).some((t) => !isUnplayable(t))) return;
+    if (!appState.ytExportSince || String(pl.created_at || '') < appState.ytExportSince) return;
+    appState.ytAutoTried = appState.ytAutoTried || new Set();
+    if (appState.ytAutoTried.has(Number(pl.id))) return;
+    appState.ytAutoTried.add(Number(pl.id));
+    sendToYouTube(pl.id);
+  }
+
+  /** Sends (or updates) a playlist in YouTube, in steps of about a minute. */
+  async function sendToYouTube(playlistId, { quiet = false, mode = 'send' } = {}) {
+    if (appState.ytSending) return;
+    appState.ytSending = true;
+    const isCurrent = () => appState.playlist && Number(appState.playlist.id) === Number(playlistId);
+    if (isCurrent()) renderYouTubeButtons(appState.playlist);
+    if (!quiet) showNotice('pl-note', 'Sending the playlist to YouTube...');
+    let res = null;
+    let skipped = 0;
+    try {
+      for (let step = 0; step < 8; step++) {
+        const { data } = await api('api/youtube.php?action=sync', { method: 'POST', body: { id: playlistId, mode } });
+        res = data;
+        skipped += Number(data.skipped || 0);
+        if (data.yt_playlist_id && isCurrent()) appState.playlist.yt_playlist_id = data.yt_playlist_id;
+        if (data.ok && data.done && mode === 'send' && isCurrent()) appState.playlist.yt_synced_at = 'sent';
+        if (!data.ok || data.done) break;
+        if (data.busy) {
+          // Another tab is sending this playlist right now: wait for it.
+          await new Promise((r) => setTimeout(r, 4000));
+        } else if (!quiet) {
+          showNotice('pl-note', `Sending the playlist to YouTube... ${data.added || 0} added so far`);
+        }
+      }
+    } finally {
+      appState.ytSending = false;
+      if (isCurrent()) renderYouTubeButtons(appState.playlist);
+    }
+    if (!res) return;
+    if (!res.ok) {
+      showNotice('pl-note', `YouTube: ${String(res.error || 'could not send the playlist.').replace(/^YouTube:\s*/, '')}`);
+    } else if (!quiet) {
+      showNotice('pl-note', res.already
+        ? 'This playlist is already on YouTube. Open it with the YouTube Music button.'
+        : `Playlist sent to YouTube${skipped ? ` (${skipped} song${skipped === 1 ? '' : 's'} YouTube wouldn't take, see Logs)` : ''}. Open it with the YouTube Music button.`);
+    }
   }
 
   async function loadPlaylist(playlistId = 0) {
@@ -491,6 +583,8 @@
 
     renderLastGeneratedLabel(data.playlist?.created_at || data.last_generated_at || null);
 
+    appState.ytExport = !!data.youtube_export;
+    appState.ytExportSince = data.youtube_export_since || '';
     renderPlaylistSelect(data.playlists, data.playlist?.id);
 
     // Automatic weekly Jellyfin index refresh on visit (no cron required)
@@ -506,6 +600,7 @@
     if (!data.playlist || (!visibleTracks(data.playlist).length && !hasPending)) {
       list.innerHTML = '';
       empty.classList.remove('hidden');
+      renderYouTubeButtons(null);
       document.getElementById('pl-title').textContent = 'Daily Discovery';
       document.getElementById('pl-meta').textContent = data.library_count
         ? `${data.library_count} indexed tracks ready`
@@ -530,6 +625,7 @@
       runGeneration(async () => verifyAndFill(data.playlist));
       return;
     }
+    maybeAutoSend(appState.playlist);
     maybeAutoGenerate(data);
   }
 
@@ -614,9 +710,14 @@
         (appState.playlist?.tracks || []).forEach((x) => { if (ids.has(Number(x.id))) x.play_state = 'blocked'; });
         window.MuscaPlayer.blockTracks([...ids]);
         renderPlaylistTracks(visibleTracks(appState.playlist));
-        playerNotice(scope === 'artist'
+        const yt = data.youtube || {};
+        // A playlist that was busy being sent is pruned from here once the send lets go.
+        (yt.busy || []).forEach((pid) => sendToYouTube(pid, { quiet: true, mode: 'prune' }));
+        const fromYt = yt.removed ? ` Removed from YouTube Music too (${yt.removed}).` : '';
+        playerNotice((scope === 'artist'
           ? `Banned ${t.artist_name}: none of their tracks will be suggested again.`
-          : `Disabled ${t.artist_name} — ${t.title}: it won't be suggested again.`);
+          : `Disabled ${t.artist_name} — ${t.title}: it won't be suggested again.`) + fromYt
+          + (yt.error ? ` YouTube: ${String(yt.error).replace(/^YouTube:\s*/, '')}` : ''));
       });
     });
 
@@ -902,6 +1003,8 @@
       const parts = [`${count} of ${target} tracks verified playable`];
       if (skipped) parts.push(`${skipped} unplayable skipped`);
       showNotice('pl-note', parts.join(' · '));
+      appState.isGenerating = false; // generation is over: let the finished playlist go to YouTube
+      maybeAutoSend(appState.playlist);
     }
   }
 
@@ -918,6 +1021,7 @@
       appState.isGenerating = false;
       btn.disabled = false;
       btn.textContent = 'Generate';
+      if (appState.playlist) renderYouTubeButtons(appState.playlist);
     }
   }
 
@@ -949,6 +1053,7 @@
       appState.isGenerating = false;
       btn.disabled = false;
       btn.textContent = 'Generate';
+      if (appState.playlist) renderYouTubeButtons(appState.playlist);
     }
   }
 
@@ -1151,12 +1256,28 @@
       el.innerHTML = `<div class="muted">${escapeHtml(data.error || 'Could not load the sync log.')}</div>`;
       return;
     }
+    const errs = data.errors || [];
+    document.getElementById('service-errors').innerHTML = errs.map((e) => `
+      <div class="log-row log-error-row">
+        <span>${escapeHtml(formatDate(e.last_at))}${Number(e.hits) > 1 ? ` · ×${Number(e.hits)}` : ''}</span>
+        <span><strong class="log-service">${escapeHtml(e.service)}</strong> ${escapeHtml(e.message)}</span>
+      </div>
+    `).join('') || '<div class="muted">No service errors recorded.</div>';
     el.innerHTML = (data.logs || []).map((l) => `
       <div class="log-row">
         <span>${escapeHtml(formatDate(l.started_at))} · ${escapeHtml(String(l.status || '').toUpperCase())}</span>
         <span>${escapeHtml(l.message || '')}</span>
       </div>
     `).join('') || '<div class="muted">No sync runs recorded yet.</div>';
+  }
+
+  async function clearLogs(scope) {
+    if (scope === 'all' && !window.confirm('Clear all service errors and the sync log?')) return;
+    const { data } = await api('api/library.php?action=logs_clear', { method: 'POST', body: { scope } });
+    showNotice('settings-notice', data.ok
+      ? `Removed ${Number(data.removed) || 0} log entr${Number(data.removed) === 1 ? 'y' : 'ies'}.`
+      : (data.error || 'Could not clear the logs.'));
+    loadSyncLogs();
   }
 
   function showHistoryTab(name) {
@@ -1360,6 +1481,16 @@
       : 'Not connected. Enter the server URL and API key, then save.';
     if (lidarrReady) testLidarr(false);
 
+    document.getElementById('s-yt-client-id').value = s.youtube_oauth_client_id || '';
+    document.getElementById('s-yt-client-secret').value = sec.youtube_oauth_client_secret_set ? '••••••••' : '';
+    document.getElementById('s-yt-export').value = s.youtube_export_enabled === '1' ? '1' : '0';
+    document.getElementById('s-yt-privacy').value = s.youtube_export_privacy === 'unlisted' ? 'unlisted' : 'private';
+    renderYouTubeStatus(data.youtube);
+    if (appState.pendingSettingsNotice) {
+      showNotice('settings-notice', appState.pendingSettingsNotice);
+      appState.pendingSettingsNotice = '';
+    }
+
     loadUsers();
   }
 
@@ -1417,6 +1548,10 @@
       lidarr_quality_profile: document.getElementById('s-lidarr-quality').value,
       lidarr_metadata_profile: document.getElementById('s-lidarr-meta').value,
       lidarr_search_on_add: document.getElementById('s-lidarr-search').value,
+      youtube_oauth_client_id: document.getElementById('s-yt-client-id').value.trim(),
+      youtube_oauth_client_secret: document.getElementById('s-yt-client-secret').value.trim(),
+      youtube_export_enabled: document.getElementById('s-yt-export').value,
+      youtube_export_privacy: document.getElementById('s-yt-privacy').value,
       daily_track_count: document.getElementById('s-count').value,
       exclude_known_artists: document.getElementById('s-exclude-known').value,
     };
@@ -1436,6 +1571,7 @@
       meta: data.settings?.lidarr_metadata_profile || '',
     };
     loadLidarrState();
+    if (data.youtube) renderYouTubeStatus(data.youtube);
     const sync = data.lastfm_sync;
     if (sync && !sync.ok) {
       showNotice('settings-notice', `Settings saved. Last.fm: ${sync.error}`);
@@ -1474,6 +1610,34 @@
     }
     fillLidarrOptions(data);
     status.textContent = `Connected to Lidarr ${data.version} · ${data.root_folders.length} root folder${data.root_folders.length === 1 ? '' : 's'}.`;
+  }
+
+  function renderYouTubeStatus(st) {
+    if (!st) return;
+    appState.ytExport = !!st.export_enabled;
+    if (appState.playlist) renderYouTubeButtons(appState.playlist);
+    document.getElementById('s-yt-redirect').value = st.redirect_uri || '';
+    const el = document.getElementById('yt-status');
+    let text;
+    if (st.connected && st.error) text = st.error;
+    else if (st.connected) text = `Connected to ${st.channel || 'a YouTube account'}.${st.export_enabled ? ' New playlists are sent automatically.' : ' Sending is off.'}`;
+    else if (st.error) text = st.error;
+    else if (!st.has_client) text = 'Not connected. Enter the OAuth client ID and secret, save, then connect.';
+    else text = 'Not connected. Press Connect YouTube account.';
+    el.textContent = text;
+    document.getElementById('yt-connect-btn').textContent = st.connected ? 'Reconnect' : 'Connect YouTube account';
+    document.getElementById('yt-disconnect-btn').classList.toggle('hidden', !st.connected);
+  }
+
+  async function connectYouTube() {
+    await saveSettings();
+    window.location.href = 'api/youtube.php?action=connect';
+  }
+
+  async function disconnectYouTube() {
+    const { data } = await api('api/youtube.php?action=disconnect', { method: 'POST', body: {} });
+    if (data.ok) renderYouTubeStatus(data);
+    showNotice('settings-notice', data.ok ? 'YouTube account disconnected.' : (data.error || 'Could not disconnect.'));
   }
 
   async function testJellyfin() {

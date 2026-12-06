@@ -82,6 +82,7 @@ $basePath = App::basePath();
                 Play
               </button>
               <button type="button" id="pl-regenerate" class="btn btn-primary btn-sm">Generate</button>
+              <a id="pl-ytmusic" class="btn btn-ghost btn-sm btn-square hidden" target="_blank" rel="noopener" title="Open in YouTube Music" aria-label="Open this playlist in YouTube Music"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M10 8.6v6.8l5.6-3.4z" fill="currentColor" stroke="none"/></svg></a>
             </div>
             <div class="pl-picker" id="pl-picker">
               <button type="button" id="pl-picker-btn" class="pl-picker-btn" aria-haspopup="listbox" aria-expanded="false" aria-controls="pl-picker-menu" aria-label="Choose playlist">
@@ -106,6 +107,9 @@ $basePath = App::basePath();
 
         <!-- How this playlist was made: engine + seed artists -->
         <div id="pl-meta" class="playlist-footer muted mono-sm"></div>
+        <div class="playlist-yt">
+          <button type="button" id="pl-ytsend" class="btn btn-ghost btn-sm hidden" title="Copy this playlist to the connected YouTube account">Send to YouTube</button>
+        </div>
       </section>
 
       <!-- SETTINGS VIEW -->
@@ -279,6 +283,46 @@ $basePath = App::basePath();
               <label for="s-ytm-cookie">YouTube Music Auth Cookie / Headers JSON (optional, encrypted)</label>
               <textarea id="s-ytm-cookie" rows="2" placeholder="Paste cookie string or ytmusicapi headers JSON if using bridge"></textarea>
             </div>
+
+            <div class="group-head yt-export-head">
+              <h2>Send playlists to YouTube Music</h2>
+              <div class="actions-row">
+                <button type="button" id="yt-disconnect-btn" class="btn btn-ghost btn-sm hidden">Disconnect</button>
+                <button type="button" id="yt-connect-btn" class="btn btn-ghost btn-sm">Connect YouTube account</button>
+              </div>
+            </div>
+            <p class="help-text">
+              Copies each new playlist into a YouTube account, so it can be played in the YouTube Music app, including in the background and with the phone locked on YouTube Premium. Needs an OAuth client (type "Web application") from the Google Cloud console with the YouTube Data API v3 enabled. Add the redirect URI below to it, then connect the account.
+            </p>
+            <p id="yt-status" class="help-text mono-sm">Not connected.</p>
+            <div class="grid-2">
+              <div class="field">
+                <label for="s-yt-client-id">OAuth Client ID</label>
+                <input id="s-yt-client-id" type="text" placeholder="1234-abc.apps.googleusercontent.com" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+              </div>
+              <div class="field">
+                <label for="s-yt-client-secret">OAuth Client Secret</label>
+                <input id="s-yt-client-secret" type="password" placeholder="GOCSPX-..." autocomplete="off">
+              </div>
+              <div class="field">
+                <label for="s-yt-redirect">Redirect URI (copy into Google Cloud)</label>
+                <input id="s-yt-redirect" type="text" readonly>
+              </div>
+              <div class="field">
+                <label for="s-yt-export">Send New Playlists</label>
+                <select id="s-yt-export">
+                  <option value="0">Off</option>
+                  <option value="1">On</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="s-yt-privacy">Playlist Visibility</label>
+                <select id="s-yt-privacy">
+                  <option value="private">Private</option>
+                  <option value="unlisted">Unlisted</option>
+                </select>
+              </div>
+            </div>
           </div>
 
           <!-- Last.fm -->
@@ -433,6 +477,16 @@ $basePath = App::basePath();
         <!-- Sync log -->
         <div class="settings-group settings-panel hidden" data-settings-panel="logs">
           <div class="group-head">
+            <h2>Service Errors</h2>
+            <div class="actions-row">
+              <button type="button" class="btn btn-ghost btn-sm" data-logs-clear="old">Clear older than 1 day</button>
+              <button type="button" class="btn btn-ghost btn-sm btn-danger" data-logs-clear="all">Clear all</button>
+            </div>
+          </div>
+          <p class="help-text">Problems reaching Jellyfin, YouTube, Last.fm, the recommendation engines (Deezer, ListenBrainz, MusicBrainz), Spotify, song.link, Lidarr and Google sign-in. The same error within an hour is counted on one line.</p>
+          <div id="service-errors" class="log-list mono-sm muted"></div>
+
+          <div class="group-head log-sync-head">
             <h2>Sync Log</h2>
           </div>
           <div id="settings-logs" class="log-list mono-sm muted"></div>

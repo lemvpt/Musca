@@ -95,6 +95,17 @@ final class Schema
                 started_at {$varchar(32)} NOT NULL,
                 finished_at {$varchar(32)} NULL
             )",
+            "CREATE TABLE IF NOT EXISTS service_log (
+                id $idCol,
+                service {$varchar(64)} NOT NULL,
+                http_status INT NOT NULL DEFAULT 0,
+                message {$varchar(320)} NOT NULL,
+                host {$varchar(190)} NULL,
+                path {$varchar(255)} NULL,
+                hits INT NOT NULL DEFAULT 1,
+                first_at {$varchar(32)} NOT NULL,
+                last_at {$varchar(32)} NOT NULL
+            )",
             "CREATE TABLE IF NOT EXISTS unplayable_tracks (
                 track_key {$varchar(255)} NOT NULL PRIMARY KEY,
                 artist_name {$varchar(255)} NOT NULL,
@@ -134,6 +145,10 @@ final class Schema
         self::ensureColumn($pdo, $isSqlite, 'playlist_tracks', 'alt_sources', $textType . ' NULL');
         // pending = waiting for the browser playback test, ok = played, unplayable = failed when played (kept, greyed out)
         self::ensureColumn($pdo, $isSqlite, 'playlist_tracks', 'play_state', $varchar(16) . " NOT NULL DEFAULT 'ok'");
+        // Copy of the playlist in the connected YouTube account, for the YouTube Music app.
+        self::ensureColumn($pdo, $isSqlite, 'playlists', 'yt_playlist_id', $varchar(64) . ' NULL');
+        self::ensureColumn($pdo, $isSqlite, 'playlists', 'yt_synced_at', $varchar(32) . ' NULL');
+        self::ensureColumn($pdo, $isSqlite, 'playlists', 'yt_lock', 'INT NULL');
 
         // Helpful indexes (ignore if already created)
         $indexes = $isSqlite ? [

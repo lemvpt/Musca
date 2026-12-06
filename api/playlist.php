@@ -38,6 +38,7 @@ if ($action === 'today' && $method === 'GET') {
     $needsWeeklySync = $jellyfinConfigured && $jellyfin->needsWeeklySync((int)(App::$config['index_refresh_interval'] ?? 604800));
     $needsDailyGen = ($playlistId === 0 && $todays === null && $libraryCount > 0);
 
+    $ytAccount = new \Musca\YouTubeAccount(App::$pdo, App::$settings);
     App::jsonResponse([
         'ok' => true,
         'today' => $today,
@@ -48,6 +49,8 @@ if ($action === 'today' && $method === 'GET') {
         'jellyfin_configured' => $jellyfinConfigured,
         'needs_weekly_sync' => $needsWeeklySync,
         'needs_daily_generation' => $needsDailyGen,
+        'youtube_export' => $ytAccount->exportEnabled(),
+        'youtube_export_since' => $ytAccount->exportSince(),
     ]);
 }
 
@@ -121,7 +124,31 @@ if ($action === 'blacklist' && $method === 'POST') {
     if ($ids === null) {
         App::jsonResponse(['ok' => false, 'error' => 'Track not found'], 404);
     }
-    App::jsonResponse(['ok' => true, 'scope' => $scope, 'ids' => $ids]);
+    // Take the banned tracks out of every playlist already copied to YouTube, not only this one.
+    $yt = ['removed' => 0, 'busy' => [], 'error' => null];
+    $ytAccount = new \Musca\YouTubeAccount(App::$pdo, App::$settings);
+    if ($ids && $ytAccount->isConnected()) {
+        @set_time_limit(120);
+        $in = implode(',', array_map('intval', $ids));
+        $pids = App::$pdo->query(
+            "SELECT DISTINCT p.id FROM playlists p JOIN playlist_tracks t ON t.playlist_id = p.id
+             WHERE t.id IN ($in) AND p.yt_playlist_id IS NOT NULL AND p.yt_playlist_id <> ''"
+        )->fetchAll(PDO::FETCH_COLUMN);
+        foreach ($pids as $pid) {
+            $pl = $engine->fetchPlaylistById((int)$pid);
+            if ($pl === null) {
+                continue;
+            }
+            $res = $ytAccount->syncPlaylist($pl, 20, 'prune');
+            if (!empty($res['busy']) || ($res['ok'] && empty($res['done']))) {
+                $yt['busy'][] = (int)$pid; // the page finishes these
+            } elseif (!$res['ok']) {
+                $yt['error'] = $res['error'] ?? 'YouTube error';
+            }
+            $yt['removed'] += (int)($res['removed'] ?? 0);
+        }
+    }
+    App::jsonResponse(['ok' => true, 'scope' => $scope, 'ids' => $ids, 'youtube' => $yt]);
 }
 
 if ($action === 'blacklist_list' && $method === 'GET') {

@@ -7,6 +7,7 @@ use Musca\App;
 use Musca\JellyfinClient;
 use Musca\LastFm;
 use Musca\LidarrClient;
+use Musca\YouTubeAccount;
 
 App::boot(true);
 
@@ -16,14 +17,25 @@ $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 if ($action === 'get' && $method === 'GET') {
     App::requireAdmin();
     $lastfm = new LastFm(App::$pdo, App::$settings);
-    App::jsonResponse(['ok' => true, 'settings' => App::$settings->getSafeForUi(), 'lastfm' => $lastfm->status()]);
+    App::jsonResponse([
+        'ok' => true,
+        'settings' => App::$settings->getSafeForUi(),
+        'lastfm' => $lastfm->status(),
+        'youtube' => (new YouTubeAccount(App::$pdo, App::$settings))->status(),
+    ]);
 }
 
 if ($action === 'save' && $method === 'POST') {
     App::requireAdmin();
     App::requireCsrf();
     $body = App::readJsonBody();
-    unset($body['lastfm_synced_at']); // set by the server only
+    // Set by the server only.
+    unset($body['lastfm_synced_at'], $body['youtube_refresh_token'], $body['youtube_refresh_token_clear'],
+        $body['youtube_channel_title'], $body['youtube_oauth_error'], $body['youtube_export_since']);
+    // Turning sending on: only playlists made from now on are sent automatically.
+    if (($body['youtube_export_enabled'] ?? null) === '1' && App::$settings->get('youtube_export_enabled') !== '1') {
+        App::$settings->set('youtube_export_since', gmdate('c'));
+    }
     if (isset($body['lastfm_username'])) {
         $body['lastfm_username'] = preg_replace('/[^A-Za-z0-9_\-]/', '', (string)$body['lastfm_username']);
     }
@@ -52,6 +64,7 @@ if ($action === 'save' && $method === 'POST') {
         'settings' => App::$settings->getSafeForUi(),
         'lastfm' => $lastfm->status(),
         'lastfm_sync' => $syncResult,
+        'youtube' => (new YouTubeAccount(App::$pdo, App::$settings))->status(),
     ]);
 }
 
