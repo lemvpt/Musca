@@ -550,6 +550,12 @@ final class RecommendationEngine
                 $cand['spotify_uri'] = $resolved['spotify_uri'];
                 $cand['artwork_url'] = $resolved['artwork_url'] ?? ($cand['artwork_url'] ?? null);
                 $cand['alt_sources'] = $resolved['alt_sources'] ?? [];
+                // Last.fm's top tracks carry no length: use the video's, else ask Deezer.
+                if ((int)($resolved['duration_sec'] ?? 0) > 0) {
+                    $cand['duration_sec'] = (int)$resolved['duration_sec'];
+                } elseif ((int)($cand['duration_sec'] ?? 0) <= 0) {
+                    $cand['duration_sec'] = $this->resolver->lookupSeconds((string)$cand['artist_name'], (string)$cand['title']);
+                }
                 $artistCounts[$normArtist] = ($artistCounts[$normArtist] ?? 0) + 1;
                 $selected[] = $cand;
             }

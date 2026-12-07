@@ -349,6 +349,7 @@ input[readonly] {
 
 .auth-header {
   padding-bottom: 4px;
+  margin-bottom: 36px;
   display: flex;
   flex-direction: column;
   align-items: center;

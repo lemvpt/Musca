@@ -18,6 +18,8 @@ final class SourceResolver
      */
     public string $lastFailure = '';
     private bool $serviceError = false;
+    /** videoId => length in seconds, from the videos.list call made for the playability check. */
+    private array $videoSeconds = [];
 
     public function __construct(PDO $pdo, SettingsRepo $settings)
     {
@@ -105,6 +107,15 @@ final class SourceResolver
         $resolved = $this->resolvePlayable($track)
             ?? $this->fallbackExternal((string)$track['artist_name'], (string)$track['title'], (string)($track['spotify_uri'] ?? ''));
         $now = gmdate('c');
+        if ((int)($track['duration_sec'] ?? 0) <= 0) {
+            $secs = (int)($resolved['duration_sec'] ?? 0) ?: $this->lookupSeconds((string)$track['artist_name'], (string)$track['title']);
+            if ($secs > 0) {
+                $this->pdo->prepare('UPDATE playlist_tracks SET duration_sec = :d WHERE id = :id')->execute([':d' => $secs, ':id' => $playlistTrackId]);
+                $resolved['duration_sec'] = $secs;
+            }
+        } else {
+            unset($resolved['duration_sec']);
+        }
 
         $this->pdo->prepare(
             'UPDATE playlist_tracks
@@ -280,6 +291,8 @@ final class SourceResolver
                     }
                 }
                 return [
+                    // The length of the video that will actually play.
+                    'duration_sec' => $this->videoSeconds[$vid] ?? 0,
                     'source_type' => $c['source_type'],
                     'source_id' => $vid,
                     'source_url' => self::youtubeUrl($c['source_type'], $vid),
@@ -323,6 +336,89 @@ final class SourceResolver
         return null;
     }
 
+    /** "PT3M45S" => 225. */
+    public static function isoSeconds(string $iso): int
+    {
+        if (!preg_match('/^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/', $iso, $m)) {
+            return 0;
+        }
+        return (int)($m[1] ?? 0) * 86400 + (int)($m[2] ?? 0) * 3600 + (int)($m[3] ?? 0) * 60 + (int)($m[4] ?? 0);
+    }
+
+    /** A track's length from Deezer's catalogue (no key needed), 0 when unknown. */
+    public function lookupSeconds(string $artist, string $title): int
+    {
+        if (trim($artist) === '' || trim($title) === '') {
+            return 0;
+        }
+        $q = 'artist:"' . str_replace('"', '', $artist) . '" track:"' . str_replace('"', '', $title) . '"';
+        $res = HttpClient::getJson('https://api.deezer.com/search/track?' . http_build_query(['q' => $q, 'limit' => 1]), [], 8);
+        return (int)($res['json']['data'][0]['duration'] ?? 0);
+    }
+
+    /**
+     * Fills in missing lengths of tracks already in playlists: YouTube's videos.list for 50 tracks
+     * at a time (1 quota unit), then Deezer. Works through track ids in order, so a track no
+     * source knows is only asked about once. Returns how many tracks got a length.
+     */
+    public function backfillDurations(int $budgetSec = 8): int
+    {
+        $from = (int)$this->settings->get('duration_backfill_upto', '0');
+        $rows = $this->pdo->prepare(
+            'SELECT id, artist_name, title, source_type, source_id FROM playlist_tracks
+             WHERE duration_sec <= 0 AND id > :from ORDER BY id LIMIT 200'
+        );
+        $rows->execute([':from' => $from]);
+        $rows = $rows->fetchAll();
+        if (!$rows) {
+            return 0;
+        }
+        $start = time();
+        $found = [];
+        $apiKey = $this->settings->get('youtube_api_key');
+        if ($apiKey !== '') {
+            $byVid = [];
+            foreach ($rows as $r) {
+                if (in_array($r['source_type'], ['youtube', 'ytmusic'], true) && preg_match('/^[A-Za-z0-9_-]{11}$/', (string)$r['source_id'])) {
+                    $byVid[(string)$r['source_id']][] = (int)$r['id'];
+                }
+            }
+            foreach (array_chunk(array_keys($byVid), 50) as $chunk) {
+                $res = HttpClient::getJson('https://www.googleapis.com/youtube/v3/videos?' . http_build_query([
+                    'part' => 'contentDetails', 'id' => implode(',', $chunk), 'key' => $apiKey,
+                ]), [], 10);
+                foreach ($res['json']['items'] ?? [] as $v) {
+                    $secs = self::isoSeconds((string)($v['contentDetails']['duration'] ?? ''));
+                    foreach ($byVid[(string)($v['id'] ?? '')] ?? [] as $tid) {
+                        if ($secs > 0) {
+                            $found[$tid] = $secs;
+                        }
+                    }
+                }
+            }
+        }
+        $upto = $from;
+        $upd = $this->pdo->prepare('UPDATE playlist_tracks SET duration_sec = :d WHERE id = :id');
+        foreach ($rows as $r) {
+            $tid = (int)$r['id'];
+            if (!isset($found[$tid])) {
+                if (time() - $start >= $budgetSec) {
+                    break; // the rest next time
+                }
+                $secs = $this->lookupSeconds((string)$r['artist_name'], (string)$r['title']);
+                if ($secs > 0) {
+                    $found[$tid] = $secs;
+                }
+            }
+            if (isset($found[$tid])) {
+                $upd->execute([':d' => $found[$tid], ':id' => $tid]);
+            }
+            $upto = $tid;
+        }
+        $this->settings->set('duration_backfill_upto', (string)$upto);
+        return count(array_filter(array_keys($found), static fn(int $t): bool => $t <= $upto));
+    }
+
     public static function youtubeUrl(string $type, string $videoId): string
     {
         return $type === 'ytmusic'
@@ -360,6 +456,10 @@ final class SourceResolver
             $id = (string)($v['id'] ?? '');
             $st = $v['status'] ?? [];
             $cd = $v['contentDetails'] ?? [];
+            $secs = self::isoSeconds((string)($cd['duration'] ?? ''));
+            if ($secs > 0) {
+                $this->videoSeconds[$id] = $secs;
+            }
             if (($st['embeddable'] ?? true) === false) {
                 $out[$id] = 'not embeddable';
             } elseif (($st['privacyStatus'] ?? 'public') === 'private') {

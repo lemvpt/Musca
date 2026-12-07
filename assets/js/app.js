@@ -322,7 +322,7 @@
     initPlaylistPicker();
     document.getElementById('pl-play-all').addEventListener('click', () => {
       if (appState.playlist?.tracks?.length) {
-        window.MuscaPlayer.playAt(0);
+        playShown(0);
       }
     });
     document.getElementById('pl-regenerate').addEventListener('click', () => generateRecommendations());
@@ -816,13 +816,13 @@
 
   function renderPlaylistTracks(tracks) {
     const list = document.getElementById('pl-list');
-    const currentIdx = window.MuscaPlayer.getCurrentIndex();
+    const playingId = currentTrackId();
 
     list.innerHTML = tracks.map((t, idx) => {
       const num = String(idx + 1).padStart(2, '0');
       const newMark = Number(t.is_new_artist) === 1 ? ' · New artist' : '';
       const dead = isUnplayable(t);
-      const activeCls = (idx === currentIdx && !dead ? ' is-playing' : '') + (dead ? ' is-unplayable' : '');
+      const activeCls = (playingId > 0 && Number(t.id) === playingId && !dead ? ' is-playing' : '') + (dead ? ' is-unplayable' : '');
       const deadLabel = t.play_state === 'blocked' ? 'Blacklisted: skipped' : 'Unplayable: skipped';
       const rowAttrs = dead
         ? `aria-disabled="true" title="${deadLabel}"`
@@ -856,7 +856,7 @@
     list.querySelectorAll('.track-row').forEach((row) => {
       const play = () => {
         if (row.classList.contains('is-unplayable')) return;
-        window.MuscaPlayer.playAt(Number(row.dataset.trackIdx));
+        playShown(Number(row.dataset.trackIdx));
       };
       row.addEventListener('click', (e) => {
         if (e.target.closest('a, button')) return;
@@ -865,7 +865,7 @@
       row.addEventListener('keydown', (e) => {
         if (e.target !== row) return;
         // Space on the playing row falls through to the global play/pause shortcut.
-        const isCurrent = Number(row.dataset.trackIdx) === window.MuscaPlayer.getCurrentIndex();
+        const isCurrent = Number(row.dataset.trackId) === currentTrackId();
         if (e.key === 'Enter' || (e.key === ' ' && !isCurrent)) {
           e.preventDefault();
           e.stopPropagation();
@@ -884,9 +884,10 @@
     }
   }
 
-  function highlightPlayingRow(idx) {
+  function highlightPlayingRow() {
+    const id = currentTrackId();
     document.querySelectorAll('#pl-list .track-row').forEach((row) => {
-      row.classList.toggle('is-playing', Number(row.dataset.trackIdx) === idx);
+      row.classList.toggle('is-playing', id > 0 && Number(row.dataset.trackId) === id && !row.classList.contains('is-unplayable'));
     });
     updateRowToggles();
   }
@@ -905,10 +906,31 @@
     });
   }
 
+  /**
+   * The player keeps the queue of the playlist it is playing. Looking at another playlist doesn't
+   * touch it; the queue only moves to the shown playlist when one of its tracks is played.
+   */
+  const shownIsQueued = () => appState.playlist && Number(appState.queuePlaylistId) === Number(appState.playlist.id);
+  const currentTrackId = () => Number(window.MuscaPlayer.getCurrentTrack()?.id || 0);
+
+  function playShown(idx) {
+    const pl = appState.playlist;
+    if (!pl) return;
+    if (!shownIsQueued()) {
+      window.MuscaPlayer.setQueue(visibleTracks(pl));
+      appState.queuePlaylistId = Number(pl.id);
+    }
+    window.MuscaPlayer.playAt(idx);
+  }
+
   function showPlaylist(pl, playlists) {
     appState.playlist = pl;
     const tracks = visibleTracks(pl);
-    window.MuscaPlayer.setQueue(tracks);
+    // Refresh the queue if this is the playlist being played, or if nothing has been played yet.
+    if (shownIsQueued() || !window.MuscaPlayer.getCurrentTrack()) {
+      window.MuscaPlayer.setQueue(tracks);
+      appState.queuePlaylistId = Number(pl.id);
+    }
     if (playlists) renderPlaylistSelect(playlists, pl.id);
     document.getElementById('pl-empty').classList.add('hidden');
     renderPlaylistHeader(pl);
@@ -1396,7 +1418,7 @@
         navigate('playlist', { skipLoad: true });
         await loadPlaylist(Number(btn.dataset.historyPlay));
         if (appState.playlist?.tracks?.length) {
-          window.MuscaPlayer.playAt(0);
+          playShown(0);
         }
       });
     });

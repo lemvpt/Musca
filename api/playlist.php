@@ -22,6 +22,9 @@ if ($action === 'today' && $method === 'GET') {
     $today = gmdate('Y-m-d');
     $playlistId = (int)($_GET['id'] ?? 0);
 
+    // Fill in song lengths missing from older playlists (a few seconds at most, then the rest next time).
+    (new SourceResolver(App::$pdo, App::$settings))->backfillDurations(6);
+
     $todays = $engine->fetchPlaylistByDate($today);
     if ($playlistId > 0) {
         $playlist = $engine->fetchPlaylistById($playlistId);

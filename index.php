@@ -50,7 +50,6 @@ $basePath = App::basePath();
           <div class="brand">MUSCA</div>
           <p id="auth-subtitle" class="muted hidden"></p>
         </div>
-        <hr class="hairline">
         <form id="auth-form" class="form-stack">
           <div class="field">
             <label for="auth-username">Username</label>
