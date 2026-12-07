@@ -14,7 +14,10 @@
 If you prefer more features, maybe try [DroppedNeedle](https://github.com/DroppedNeedle/DroppedNeedle) or [SoulSync](https://github.com/Nezreka/SoulSync).
 I built this because both felt overcomplicated, messy and unreliable.
 
+
 + + +
+
+# ABOUT
 
 Musca is a very simple self-hosted web app, that generates daily discovery playlists from your Jellyfin music library. It learns what you already own, finds similar artists you don't have yet, checks each song really plays, and plays them in the browser. It runs on ordinary PHP hosting, with no cron job, no background worker and no Spotify account.<br>
 Also works great on mobile.
