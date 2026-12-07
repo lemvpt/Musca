@@ -11,8 +11,9 @@
 
 # TL;DR
 
-If you prefer more features, maybe try [DroppedNeedle](https://github.com/DroppedNeedle/DroppedNeedle) or [SoulSync](https://github.com/Nezreka/SoulSync).
-I built this because both felt overcomplicated, messy and unreliable.
+Get music recommendations based on your Jellyfin library.\
+If you prefer more features, maybe try [DroppedNeedle](https://github.com/DroppedNeedle/DroppedNeedle) or [SoulSync](https://github.com/Nezreka/SoulSync).\
+I built this because both felt overcomplicated, messy and unreliable.\
 
 
 + + +
