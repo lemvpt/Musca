@@ -1,8 +1,4 @@
----
-modified:
-  - 2026-12-11T10:22:12+00:00
-created: 2026-12-11T10:19:20+00:00
----
+
 <p align="center">
   <img src="assets/img/logo-mark.svg" width="44" alt="Musca logo">
 </p>
