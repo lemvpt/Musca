@@ -8,7 +8,32 @@
 
 [![CC BY-SA 4.0](https://i.creativecommons.org/l/by-sa/4.0/88x31.png)](https://creativecommons.org/licenses/by-sa/4.0/)
 
-Musca is a small self-hosted web app that turns your Jellyfin music library into a daily discovery playlist. It learns what you already own, finds similar artists you don't have yet, checks each song really plays, and plays them in the browser. It runs on ordinary PHP hosting, with no cron job, no background worker and no Spotify account.
+
+# TL;DR
+
+Get music recommendations based on your Jellyfin library.\
+If you prefer more features, maybe try [DroppedNeedle](https://github.com/DroppedNeedle/DroppedNeedle) or [SoulSync](https://github.com/Nezreka/SoulSync).\
+I built this because both felt overcomplicated, messy and unreliable.
+
+---
+
+# ABOUT
+
+Musca is a small self-hosted web app that turns your Jellyfin music library into a daily discovery playlist. It learns what you already own, finds similar artists you don't have yet, checks each song really plays, and plays them in the browser. It runs on ordinary PHP hosting, with no cron job, no background worker and no Spotify account.<br>
+Also works great on mobile.
+
+<p>Why?<br>
+
+I ditched Spotify long ago, but still went there for music recommendations. This allows me to completely forget about Spotify, and use my self-hosted setup for finding new music in an effortless way.
+I built the tool for my own use, under my current setup, so it may not suit your purposes.
+It will probably have little to no updates in the future.
+
+You can easily fork this and adapt to your needs, if for example you prefer a Plex + Spotify setup.
+
+You can use Musca as your player, there's no real need for a synced YouTube account. The only reason to include it is to enable playback in background on mobile, and with your phone locked, if you have Premium (or other alternatives).
+
+There's a connection to Lidarr included: if you "add" an artist, they will be added and monitored there, according to preferences.
+
 
 ![The playlist screen with a track playing](screenshots/playlist.png)
 
