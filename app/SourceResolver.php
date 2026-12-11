@@ -186,8 +186,11 @@ final class SourceResolver
             return [];
         }
 
+        // Order: studio Art Tracks, studio videos, then live recordings as a last resort.
         $topic = [];
         $other = [];
+        $live = [];
+        $wantsLive = self::looksLive($title);
         foreach ($res['json']['items'] as $item) {
             $videoId = $item['id']['videoId'] ?? '';
             if ($videoId === '') {
@@ -208,14 +211,26 @@ final class SourceResolver
                 'videoId' => $videoId,
                 'artwork_url' => $thumb,
             ];
-            if ($isTopic) {
+            $videoTitle = html_entity_decode((string)($snippet['title'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            if (!$wantsLive && self::looksLive($videoTitle)) {
+                $live[] = $entry;
+            } elseif ($isTopic) {
                 $topic[] = $entry;
             } else {
                 $other[] = $entry;
             }
         }
 
-        return array_merge($topic, $other);
+        return array_merge($topic, $other, $live);
+    }
+
+    /** A title that names a live recording ("Live at...", "(Live)", "Tiny Desk Concert", "Unplugged"...). */
+    public static function looksLive(string $title): bool
+    {
+        return (bool)preg_match(
+            '/\blive\b|\bconcert\b|\bunplugged\b|\btiny desk\b|\bkexp\b|\bon stage\b|\bin session\b|\bperformance\b|\bfestival\b|\bbbc session/iu',
+            $title
+        );
     }
 
     private function searchYouTubeDataApi(string $apiKey, string $artist, string $title): ?array
@@ -348,12 +363,131 @@ final class SourceResolver
     /** A track's length from Deezer's catalogue (no key needed), 0 when unknown. */
     public function lookupSeconds(string $artist, string $title): int
     {
+        return (int)($this->lookupDeezer($artist, $title)['duration'] ?? 0);
+    }
+
+    /** Album release years by Deezer album id, for this request. */
+    private array $albumYears = [];
+
+    /**
+     * The track on Deezer (no key needed): ['duration', 'album', 'album_id'], or null when Deezer
+     * has no track by this artist with this title.
+     */
+    public function lookupDeezer(string $artist, string $title): ?array
+    {
         if (trim($artist) === '' || trim($title) === '') {
+            return null;
+        }
+        $want = App::normalizeText($artist);
+        $wantTitle = App::normalizeText($title);
+        // The precise "artist: track:" search sometimes finds nothing for songs Deezer has:
+        // then plain words, keeping only the same artist and a matching title.
+        $queries = [
+            ['artist:"' . str_replace('"', '', $artist) . '" track:"' . str_replace('"', '', $title) . '"', false],
+            [$artist . ' ' . $title, true],
+        ];
+        foreach ($queries as [$q, $checkTitle]) {
+            $res = HttpClient::getJson('https://api.deezer.com/search/track?' . http_build_query(['q' => $q, 'limit' => 5]), [], 8);
+            foreach ($res['json']['data'] ?? [] as $t) {
+                $got = App::normalizeText((string)($t['artist']['name'] ?? ''));
+                if ($got === '' || ($got !== $want && !str_contains($got, $want) && !str_contains($want, $got))) {
+                    continue; // another artist's song with the same title
+                }
+                $gotTitle = App::normalizeText((string)($t['title'] ?? ''));
+                if ($checkTitle && !str_starts_with($gotTitle, $wantTitle) && !str_starts_with($wantTitle, $gotTitle)) {
+                    continue;
+                }
+                return [
+                    'duration' => (int)($t['duration'] ?? 0),
+                    'album' => (string)($t['album']['title'] ?? ''),
+                    'album_id' => (int)($t['album']['id'] ?? 0),
+                ];
+            }
+        }
+        return null;
+    }
+
+    /** A Deezer album id by artist and album title (same title, same artist), 0 when not found. */
+    public function findDeezerAlbum(string $artist, string $album): int
+    {
+        // Album search ignores the "artist:" / "album:" fields: plain words, then match exactly below.
+        $q = $artist . ' ' . $album;
+        $res = HttpClient::getJson('https://api.deezer.com/search/album?' . http_build_query(['q' => $q, 'limit' => 5]), [], 8);
+        $wantArtist = App::normalizeText($artist);
+        $wantAlbum = App::normalizeText($album);
+        foreach ($res['json']['data'] ?? [] as $a) {
+            if (App::normalizeText((string)($a['title'] ?? '')) === $wantAlbum
+                && App::normalizeText((string)($a['artist']['name'] ?? '')) === $wantArtist) {
+                return (int)($a['id'] ?? 0);
+            }
+        }
+        return 0;
+    }
+
+    /** The release year of a Deezer album, 0 when unknown. */
+    public function deezerAlbumYear(int $albumId): int
+    {
+        if ($albumId <= 0) {
             return 0;
         }
-        $q = 'artist:"' . str_replace('"', '', $artist) . '" track:"' . str_replace('"', '', $title) . '"';
-        $res = HttpClient::getJson('https://api.deezer.com/search/track?' . http_build_query(['q' => $q, 'limit' => 1]), [], 8);
-        return (int)($res['json']['data'][0]['duration'] ?? 0);
+        if (!isset($this->albumYears[$albumId])) {
+            $res = HttpClient::getJson('https://api.deezer.com/album/' . $albumId, [], 8);
+            $this->albumYears[$albumId] = (int)substr((string)($res['json']['release_date'] ?? ''), 0, 4);
+        }
+        return $this->albumYears[$albumId];
+    }
+
+    /**
+     * Fills in the album name and its year for playlist tracks (and a missing length), from
+     * Deezer. Works through track ids in order, so each track is only looked up once.
+     */
+    public function backfillAlbums(int $budgetSec = 6, int $playlistId = 0): int
+    {
+        // Tracks done by the first version (which went through ids in order) count as checked.
+        $from = (int)$this->settings->get('album_backfill_upto', '0');
+        if ($from > 0) {
+            $this->pdo->prepare('UPDATE playlist_tracks SET album_checked = 1 WHERE id <= :f')->execute([':f' => $from]);
+            $this->settings->set('album_backfill_upto', '0');
+        }
+        // The playlist on screen first, then the others.
+        $st = $this->pdo->prepare(
+            'SELECT id, artist_name, title, album_name, duration_sec FROM playlist_tracks
+             WHERE album_checked = 0 ORDER BY CASE WHEN playlist_id = :pid THEN 0 ELSE 1 END, position, id LIMIT 60'
+        );
+        $st->execute([':pid' => $playlistId]);
+        $rows = $st->fetchAll();
+        if (!$rows) {
+            return 0;
+        }
+        $start = microtime(true);
+        $filled = 0;
+        $upd = $this->pdo->prepare(
+            'UPDATE playlist_tracks SET album_name = :al, release_year = :y, duration_sec = :d, album_checked = 1 WHERE id = :id'
+        );
+        foreach ($rows as $r) {
+            if (microtime(true) - $start >= $budgetSec) {
+                break; // the rest next time
+            }
+            $album = trim((string)($r['album_name'] ?? ''));
+            $year = null;
+            $dz = $this->lookupDeezer((string)$r['artist_name'], (string)$r['title']);
+            if ($dz !== null && $dz['album'] !== '') {
+                // Only take Deezer's year for the same album; keep an album name we already had.
+                if ($album === '' || App::normalizeText($album) === App::normalizeText($dz['album'])) {
+                    $album = $album !== '' ? $album : $dz['album'];
+                    $year = $this->deezerAlbumYear($dz['album_id']) ?: null;
+                }
+            }
+            if ($year === null && $album !== '') {
+                $year = $this->deezerAlbumYear($this->findDeezerAlbum((string)$r['artist_name'], $album)) ?: null;
+            }
+            $dur = (int)$r['duration_sec'] > 0 ? (int)$r['duration_sec'] : (int)($dz['duration'] ?? 0);
+            $upd->execute([':al' => $album !== '' ? mb_substr($album, 0, 255) : null, ':y' => $year, ':d' => $dur, ':id' => (int)$r['id']]);
+            if ($album !== '' || $year) {
+                $filled++;
+            }
+        }
+        return $filled;
     }
 
     /**

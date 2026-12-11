@@ -2150,3 +2150,28 @@ body.np-open {
   flex: none;
   justify-content: center;
 }
+
+/* Phones: artist and year only under the song title, so it stays on one line */
+@media (max-width: 760px) {
+  .track-row .track-album {
+    display: none;
+  }
+}
+
+/* Last item of the playlist picker: opens Settings › History, where every playlist is listed */
+.pl-picker-menu li.pl-picker-archive {
+  margin-top: 4px;
+  border-top: 1px solid var(--hairline);
+  border-radius: 0 0 var(--radius) var(--radius);
+  font-family: var(--font-sans);
+}
+
+/* Desktop: index number and the playing row's play / pause button centred in their column */
+@media (min-width: 761px) {
+  #pl-list .track-idx {
+    text-align: center;
+  }
+  #pl-list .row-toggle {
+    margin: -4px 0;
+  }
+}

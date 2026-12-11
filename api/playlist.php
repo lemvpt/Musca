@@ -22,9 +22,6 @@ if ($action === 'today' && $method === 'GET') {
     $today = gmdate('Y-m-d');
     $playlistId = (int)($_GET['id'] ?? 0);
 
-    // Fill in song lengths missing from older playlists (a few seconds at most, then the rest next time).
-    (new SourceResolver(App::$pdo, App::$settings))->backfillDurations(6);
-
     $todays = $engine->fetchPlaylistByDate($today);
     if ($playlistId > 0) {
         $playlist = $engine->fetchPlaylistById($playlistId);
@@ -180,6 +177,21 @@ if ($action === 'verify_results' && $method === 'POST') {
         App::jsonResponse(['ok' => false, 'error' => 'Playlist not found'], 404);
     }
     App::jsonResponse(['ok' => true, 'playlist' => array_merge(['target_count' => $engine->dailyLimit()], $pl)]);
+}
+
+// Album, year and length lookups for the playlist on screen, a few seconds at a time. The page
+// calls this in the background after showing a playlist, so switching playlists never waits on it.
+if ($action === 'fill_meta' && $method === 'POST') {
+    App::requireCsrf();
+    session_write_close();
+    $pid = (int)(App::readJsonBody()['id'] ?? 0);
+    $resolver->backfillDurations(2);
+    $resolver->backfillAlbums(4, $pid);
+    $st = App::$pdo->prepare('SELECT id, album_name, release_year, duration_sec, album_checked FROM playlist_tracks WHERE playlist_id = :p');
+    $st->execute([':p' => $pid]);
+    $rows = $st->fetchAll();
+    $remaining = count(array_filter($rows, static fn($r) => (int)$r['album_checked'] === 0));
+    App::jsonResponse(['ok' => true, 'id' => $pid, 'remaining' => $remaining, 'tracks' => $rows]);
 }
 
 if ($action === 'resolve_track' && $method === 'POST') {

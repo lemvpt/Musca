@@ -441,13 +441,17 @@
     const current = list.find((p) => Number(p.id) === Number(currentId)) || list[0];
     appState.pickerCurrent = current ? Number(current.id) : 0;
     label.innerHTML = current ? `<b>${escapeHtml(playlistNumber(current) || '#')}</b>` : 'None';
+    // The 10 newest, plus the one on screen if it is older; the rest are in the archive.
+    const shownList = list.slice(0, 10);
+    if (current && !shownList.some((p) => Number(p.id) === Number(current.id))) shownList.push(current);
+    const archive = '<li role="option" tabindex="-1" data-archive="1" class="pl-picker-archive">Archive…</li>';
     menu.innerHTML = list.length
-      ? list.map((p) => {
+      ? shownList.map((p) => {
         const sel = Number(p.id) === appState.pickerCurrent;
         return `<li role="option" tabindex="-1" data-id="${Number(p.id)}" aria-selected="${sel ? 'true' : 'false'}" class="${sel ? 'is-selected' : ''}">
             <b>${escapeHtml(playlistNumber(p))}</b><span>${escapeHtml(playlistDate(p))}</span>
           </li>`;
-      }).join('')
+      }).join('') + archive
       : '<li class="pl-picker-empty">No playlists yet</li>';
   }
 
@@ -470,6 +474,13 @@
       if (focusBtn) btn.focus({ preventScroll: true });
     };
     const choose = (li) => {
+      if (li.dataset.archive) {
+        close(false);
+        appState.settingsTab = 'history';
+        appState.historyTab = 'playlists';
+        navigate('settings');
+        return;
+      }
       const id = Number(li.dataset.id);
       close(true);
       if (id && id !== appState.pickerCurrent) loadPlaylist(id);
@@ -820,7 +831,6 @@
 
     list.innerHTML = tracks.map((t, idx) => {
       const num = String(idx + 1).padStart(2, '0');
-      const newMark = Number(t.is_new_artist) === 1 ? ' · New artist' : '';
       const dead = isUnplayable(t);
       const activeCls = (playingId > 0 && Number(t.id) === playingId && !dead ? ' is-playing' : '') + (dead ? ' is-unplayable' : '');
       const deadLabel = t.play_state === 'blocked' ? 'Blacklisted: skipped' : 'Unplayable: skipped';
@@ -832,7 +842,7 @@
           <div class="track-idx"><span class="track-num">${num}</span><button type="button" class="row-toggle" tabindex="-1"></button></div>
           <div class="track-main">
             <div class="track-title">${escapeHtml(t.title)}</div>
-            <div class="track-artist">${escapeHtml(t.artist_name)}${newMark}</div>
+            <div class="track-artist">${trackSubline(t)}</div>
           </div>
           <div class="track-reason">${escapeHtml(t.recommendation_reason || '')}</div>
           <div class="track-dur">${formatDuration(Number(t.duration_sec))}</div>
@@ -923,6 +933,47 @@
     window.MuscaPlayer.playAt(idx);
   }
 
+  /** Artist, album and year under the title; phones hide the album (CSS) to stay on one line. */
+  function trackSubline(t) {
+    const album = t.album_name ? `<span class="track-album"> · ${escapeHtml(t.album_name)}</span>` : '';
+    const year = Number(t.release_year) > 0 ? ` · ${Number(t.release_year)}` : '';
+    return `${escapeHtml(t.artist_name)}${album}${year}`;
+  }
+
+  /**
+   * Album names, years and lengths are looked up in the background after a playlist is shown,
+   * a few seconds per request, and patched into the rows as they arrive.
+   */
+  let metaFilling = false;
+  async function fillMissingMeta() {
+    if (metaFilling) return;
+    metaFilling = true;
+    try {
+      for (let i = 0; i < 25; i++) {
+        const pl = appState.playlist;
+        if (!pl || !(pl.tracks || []).some((t) => Number(t.album_checked) !== 1)) break;
+        const { data } = await api('api/playlist.php?action=fill_meta', { method: 'POST', body: { id: pl.id } });
+        if (!data.ok) break;
+        const shown = appState.playlist;
+        if (shown && Number(shown.id) === Number(data.id)) {
+          const byId = new Map((data.tracks || []).map((r) => [Number(r.id), r]));
+          (shown.tracks || []).forEach((t) => {
+            const r = byId.get(Number(t.id));
+            if (!r) return;
+            Object.assign(t, { album_name: r.album_name, release_year: r.release_year, duration_sec: r.duration_sec, album_checked: r.album_checked });
+            const row = document.querySelector(`#pl-list .track-row[data-track-id="${Number(t.id)}"]`);
+            if (!row) return;
+            row.querySelector('.track-artist').innerHTML = trackSubline(t);
+            row.querySelector('.track-dur').textContent = formatDuration(Number(t.duration_sec));
+          });
+        }
+        if (!data.remaining && shown && Number(shown.id) === Number(data.id)) break;
+      }
+    } finally {
+      metaFilling = false;
+    }
+  }
+
   function showPlaylist(pl, playlists) {
     appState.playlist = pl;
     const tracks = visibleTracks(pl);
@@ -935,6 +986,7 @@
     document.getElementById('pl-empty').classList.add('hidden');
     renderPlaylistHeader(pl);
     renderPlaylistTracks(tracks);
+    fillMissingMeta();
   }
 
   /**

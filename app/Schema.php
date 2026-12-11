@@ -143,6 +143,10 @@ final class Schema
 
         self::migratePlaylistHistory($pdo, $isSqlite);
         self::ensureColumn($pdo, $isSqlite, 'playlist_tracks', 'alt_sources', $textType . ' NULL');
+        // Year of the album the track is on (from Deezer), shown beside the album name.
+        self::ensureColumn($pdo, $isSqlite, 'playlist_tracks', 'release_year', 'INT NULL');
+        // 1 once the album / year lookup ran for this track (found or not), so it isn't repeated.
+        self::ensureColumn($pdo, $isSqlite, 'playlist_tracks', 'album_checked', "INT NOT NULL DEFAULT 0");
         // pending = waiting for the browser playback test, ok = played, unplayable = failed when played (kept, greyed out)
         self::ensureColumn($pdo, $isSqlite, 'playlist_tracks', 'play_state', $varchar(16) . " NOT NULL DEFAULT 'ok'");
         // Copy of the playlist in the connected YouTube account, for the YouTube Music app.
