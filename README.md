@@ -1,3 +1,8 @@
+---
+modified:
+  - 2026-12-11T10:22:12+00:00
+created: 2026-12-11T10:19:20+00:00
+---
 <p align="center">
   <img src="assets/img/logo-mark.svg" width="44" alt="Musca logo">
 </p>
@@ -162,12 +167,6 @@ Replace the code files and keep your data folder. The database schema updates it
 
 Musca has **not** had a security review. It was written with an AI agent, so read the code before you trust it with anything important. Watch out for these in particular:
 
-- **The data folder holds everything secret.** It contains the SQLite database (users, password hashes, encrypted service keys, listening history) **and** the `.app_key` file that decrypts those keys. If the web server serves this folder, anyone can download both and read every stored secret.
-  - nginx ignores `.htaccess`: add the `deny` rule.
-  - Check the folder is protected: requesting `https://your-site/musca/data/.app_key` must return **403** or **404**.
-  - Safest: keep the folder outside the web root (`MUSCA_DATA_DIR`), and supply the key with `MUSCA_APP_KEY` instead of a file.
-  - If it was ever exposed, rotate **all** stored keys: Jellyfin, YouTube, Last.fm, Lidarr and any cookie.
-- **Encryption only helps if the key is kept apart.** Stored keys are encrypted with AES-256-GCM. While the key file sits next to the database, someone who copies the folder gets both.
 - **First visitor becomes admin.** A fresh install lets whoever opens it first create the administrator account, so create yours immediately after uploading.
 - **YouTube Music cookie (optional):** pasting a YouTube Music cookie or headers gives Musca a **full Google session** for that account. Avoid it, or use a separate throwaway account.
 - **Lidarr:**
