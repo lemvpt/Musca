@@ -113,7 +113,25 @@ final class Schema
                 reason {$varchar(255)} NULL,
                 created_at {$varchar(32)} NOT NULL
             )",
-            // User blacklist: kind 'track' (key artist::title) or 'artist' (key = normalised artist). Never expires.
+            // Each user's favourite songs: a copy of the song (and where it plays), so it outlives its playlist.
+            "CREATE TABLE IF NOT EXISTS favourites (
+                id $idCol,
+                user_id INT NOT NULL,
+                track_key {$varchar(255)} NOT NULL,
+                artist_name {$varchar(255)} NOT NULL,
+                title {$varchar(255)} NOT NULL,
+                album_name {$varchar(255)} NULL,
+                release_year INT NULL,
+                duration_sec INT NOT NULL DEFAULT 0,
+                source_type {$varchar(32)} NULL,
+                source_id {$varchar(128)} NULL,
+                source_url {$varchar(512)} NULL,
+                artwork_url {$varchar(512)} NULL,
+                alt_sources $textType NULL,
+                created_at {$varchar(32)} NOT NULL
+            )",
+            // User blacklist: kind 'track' (key artist::title), 'artist' (key = normalised artist, never recommended)
+            // or 'seed' (key = normalised artist, never used as a seed). Never expires.
             "CREATE TABLE IF NOT EXISTS blacklist (
                 item_key {$varchar(255)} NOT NULL PRIMARY KEY,
                 kind {$varchar(16)} NOT NULL,
@@ -128,6 +146,15 @@ final class Schema
                 rank_pos INT NOT NULL DEFAULT 0,
                 musicbrainz_id {$varchar(64)} NULL,
                 fetched_at {$varchar(32)} NOT NULL
+            )",
+            // "Remember me": the cookie holds selector:validator; only a hash of the validator is stored.
+            "CREATE TABLE IF NOT EXISTS remember_tokens (
+                selector {$varchar(32)} NOT NULL PRIMARY KEY,
+                validator_hash {$varchar(64)} NOT NULL,
+                user_id INT NOT NULL,
+                expires_at INT NOT NULL,
+                replaced_at INT NULL,
+                created_at INT NOT NULL
             )",
             "CREATE TABLE IF NOT EXISTS login_attempts (
                 ip_address {$varchar(64)} NOT NULL PRIMARY KEY,
@@ -153,6 +180,16 @@ final class Schema
         self::ensureColumn($pdo, $isSqlite, 'playlists', 'yt_playlist_id', $varchar(64) . ' NULL');
         self::ensureColumn($pdo, $isSqlite, 'playlists', 'yt_synced_at', $varchar(32) . ' NULL');
         self::ensureColumn($pdo, $isSqlite, 'playlists', 'yt_lock', 'INT NULL');
+        // Playlist number ("#07"), fixed when it is generated: deleting another playlist never changes it.
+        self::ensureColumn($pdo, $isSqlite, 'playlists', 'number', 'INT NULL');
+        // Older playlists get the number they were shown with (oldest = 1), once.
+        if ((int)$pdo->query('SELECT COUNT(*) FROM playlists WHERE number IS NULL')->fetchColumn() > 0) {
+            $next = (int)$pdo->query('SELECT COALESCE(MAX(number), 0) FROM playlists')->fetchColumn();
+            $set = $pdo->prepare('UPDATE playlists SET number = :n WHERE id = :id');
+            foreach ($pdo->query('SELECT id FROM playlists WHERE number IS NULL ORDER BY id ASC')->fetchAll(\PDO::FETCH_COLUMN) as $id) {
+                $set->execute([':n' => ++$next, ':id' => (int)$id]);
+            }
+        }
 
         // Helpful indexes (ignore if already created)
         $indexes = $isSqlite ? [
@@ -161,6 +198,7 @@ final class Schema
             'CREATE INDEX IF NOT EXISTS idx_lib_tracks_norm_title ON library_tracks(normalized_title)',
             'CREATE INDEX IF NOT EXISTS idx_lib_artists_norm ON library_artists(normalized_name)',
             'CREATE INDEX IF NOT EXISTS idx_playlist_tracks_pid ON playlist_tracks(playlist_id, position)',
+            'CREATE INDEX IF NOT EXISTS idx_favourites_user ON favourites(user_id, track_key)',
         ] : [
             // MySQL 8 doesn't support CREATE INDEX IF NOT EXISTS uniformly across versions, check safely
         ];

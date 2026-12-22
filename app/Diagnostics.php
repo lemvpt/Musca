@@ -156,6 +156,23 @@ final class Diagnostics
             ? $this->ok('HTTPS', 'Served over HTTPS; session cookie marked secure.')
             : $this->warn('HTTPS', 'The app is served over plain HTTP.', 'Serve the site over HTTPS so sign-in cookies and keys are not sent in the clear.');
 
+        // Sign-in: how long a browser stays signed in
+        $life = App::sessionLifetime();
+        $gc = (int)ini_get('session.gc_maxlifetime');
+        $days = static fn(int $s): string => $s >= 86400 ? round($s / 86400, 1) . ' days' : round($s / 60) . ' min';
+        if (App::$sessionDir !== '') {
+            $gc >= $life
+                ? $this->ok('Session lifetime', 'Signed in for ' . $days($life) . ' after the last visit. Sessions are kept in the private data folder (sessions/), cleared after ' . $days($gc) . '.')
+                : $this->warn('Session lifetime', 'Sessions are cleared after ' . $days($gc) . ' without a visit, shorter than the ' . $days($life) . ' cookie.',
+                    'ini_set() of session.gc_maxlifetime is blocked on this server; ask the host to raise it, or rely on "remember me".');
+        } else {
+            $this->warn('Session lifetime', 'Sessions use the server\'s shared folder (' . ((string)ini_get('session.save_path') ?: 'default') . '), which may be cleared after ' . $days($gc) . ' without a visit.',
+                'Make the data folder writable so Musca can keep its own sessions/ folder.');
+        }
+        $remember = max(86400, (int)($this->config['session']['remember_lifetime'] ?? 86400 * 60));
+        $this->ok('Remember me', 'Browsers are signed back in for up to ' . $days($remember) . ' after their last visit, even if their session was cleared. '
+            . App::$auth->rememberTokenCount() . ' signed-in browser' . (App::$auth->rememberTokenCount() === 1 ? '' : 's') . '.');
+
         $mem = (string)ini_get('memory_limit');
         $bytes = self::iniBytes($mem);
         ($bytes !== -1 && $bytes < 128 * 1024 * 1024)

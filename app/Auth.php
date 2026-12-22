@@ -35,6 +35,114 @@ final class Auth
         return $user;
     }
 
+    private const REMEMBER_COOKIE = 'musca_rm';
+    /** An old token still works this long after it was replaced: pages send several requests at once. */
+    private const REPLACED_GRACE = 120;
+
+    private static function rememberLifetime(): int
+    {
+        return max(86400, (int)(App::$config['session']['remember_lifetime'] ?? 86400 * 60));
+    }
+
+    /** Gives this browser a "remember me" cookie for the user (replacing the one it had). */
+    public function issueRememberToken(int $userId): void
+    {
+        $this->forgetRememberCookie(false);
+        $selector = bin2hex(random_bytes(9));
+        $validator = bin2hex(random_bytes(32));
+        $expires = time() + self::rememberLifetime();
+        $this->pdo->prepare(
+            'INSERT INTO remember_tokens (selector, validator_hash, user_id, expires_at, created_at) VALUES (:s, :h, :u, :e, :c)'
+        )->execute([':s' => $selector, ':h' => hash('sha256', $validator), ':u' => $userId, ':e' => $expires, ':c' => time()]);
+        setcookie(self::REMEMBER_COOKIE, $selector . ':' . $validator, App::cookieOptions($expires));
+        $_COOKIE[self::REMEMBER_COOKIE] = $selector . ':' . $validator;
+        // Tidy up expired and long-replaced tokens.
+        $this->pdo->prepare('DELETE FROM remember_tokens WHERE expires_at < :now OR (replaced_at IS NOT NULL AND replaced_at < :old)')
+            ->execute([':now' => time(), ':old' => time() - self::REPLACED_GRACE]);
+    }
+
+    /**
+     * Signs the browser in from its "remember me" cookie when its session is gone. Each use swaps
+     * the token for a new one. A right selector with a wrong validator means a copied cookie: all
+     * of that user's tokens are then cancelled.
+     */
+    public function loginFromRememberCookie(): void
+    {
+        $raw = (string)($_COOKIE[self::REMEMBER_COOKIE] ?? '');
+        if (!preg_match('/^([a-f0-9]{18}):([a-f0-9]{64})$/', $raw, $m)) {
+            return;
+        }
+        try {
+            $st = $this->pdo->prepare('SELECT * FROM remember_tokens WHERE selector = :s LIMIT 1');
+            $st->execute([':s' => $m[1]]);
+            $row = $st->fetch();
+            if (!$row) {
+                $this->clearRememberCookie();
+                return;
+            }
+            if (!hash_equals((string)$row['validator_hash'], hash('sha256', $m[2]))) {
+                $this->pdo->prepare('DELETE FROM remember_tokens WHERE user_id = :u')->execute([':u' => (int)$row['user_id']]);
+                $this->clearRememberCookie();
+                return;
+            }
+            $replaced = $row['replaced_at'] !== null;
+            if ((int)$row['expires_at'] < time() || ($replaced && (int)$row['replaced_at'] < time() - self::REPLACED_GRACE)) {
+                $this->forgetRememberCookie(true);
+                return;
+            }
+            $u = $this->pdo->prepare('SELECT id, is_active FROM users WHERE id = :id LIMIT 1');
+            $u->execute([':id' => (int)$row['user_id']]);
+            $user = $u->fetch();
+            if (!$user || (int)$user['is_active'] !== 1) {
+                $this->forgetRememberCookie(true);
+                return;
+            }
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_regenerate_id(true);
+            }
+            $_SESSION['user_id'] = (int)$user['id'];
+            $_SESSION['cookie_renewed_at'] = time();
+            if (!$replaced) {
+                // Swap for a fresh token; the old one keeps working briefly for requests already sent.
+                $this->pdo->prepare('UPDATE remember_tokens SET replaced_at = :t WHERE selector = :s')->execute([':t' => time(), ':s' => $m[1]]);
+                unset($_COOKIE[self::REMEMBER_COOKIE]);
+                $this->issueRememberToken((int)$user['id']);
+            }
+        } catch (\Throwable $e) {
+            // A broken token never blocks the page: the user just signs in again.
+        }
+    }
+
+    /** Removes this browser's token (and cookie). */
+    private function forgetRememberCookie(bool $clearCookie): void
+    {
+        $raw = (string)($_COOKIE[self::REMEMBER_COOKIE] ?? '');
+        if (preg_match('/^([a-f0-9]{18}):/', $raw, $m)) {
+            $this->pdo->prepare('DELETE FROM remember_tokens WHERE selector = :s')->execute([':s' => $m[1]]);
+        }
+        if ($clearCookie) {
+            $this->clearRememberCookie();
+        }
+    }
+
+    private function clearRememberCookie(): void
+    {
+        if (!headers_sent()) {
+            setcookie(self::REMEMBER_COOKIE, '', App::cookieOptions(time() - 42000));
+        }
+        unset($_COOKIE[self::REMEMBER_COOKIE]);
+    }
+
+    public function forgetUserTokens(int $userId): void
+    {
+        $this->pdo->prepare('DELETE FROM remember_tokens WHERE user_id = :u')->execute([':u' => $userId]);
+    }
+
+    public function rememberTokenCount(): int
+    {
+        return (int)$this->pdo->query('SELECT COUNT(*) FROM remember_tokens WHERE expires_at >= ' . time() . ' AND replaced_at IS NULL')->fetchColumn();
+    }
+
     public function csrfToken(): string
     {
         if (empty($_SESSION['csrf_token'])) {
@@ -97,6 +205,7 @@ final class Auth
             }
             $_SESSION['user_id'] = $id;
             $this->pdo->prepare('UPDATE users SET last_login_at = :t WHERE id = :id')->execute([':t' => $now, ':id' => $id]);
+            $this->issueRememberToken($id);
         }
 
         return ['ok' => true, 'id' => $id, 'username' => $username, 'role' => $role];
@@ -131,10 +240,12 @@ final class Auth
             session_regenerate_id(true);
         }
         $_SESSION['user_id'] = (int)$user['id'];
+        $_SESSION['cookie_renewed_at'] = time();
         $this->pdo->prepare('UPDATE users SET last_login_at = :t WHERE id = :id')->execute([
             ':t' => gmdate('c'),
             ':id' => (int)$user['id'],
         ]);
+        $this->issueRememberToken((int)$user['id']);
 
         return [
             'ok' => true,
@@ -161,6 +272,7 @@ final class Auth
 
     public function logout(): void
     {
+        $this->forgetRememberCookie(true);
         $_SESSION = [];
         if (ini_get('session.use_cookies')) {
             $params = session_get_cookie_params();
@@ -189,6 +301,9 @@ final class Auth
         }
         $next = ((int)$row['is_active'] === 1) ? 0 : 1;
         $this->pdo->prepare('UPDATE users SET is_active = :a WHERE id = :id')->execute([':a' => $next, ':id' => $id]);
+        if ($next === 0) {
+            $this->forgetUserTokens($id);
+        }
         return ['ok' => true, 'is_active' => $next];
     }
 
@@ -197,6 +312,8 @@ final class Auth
         if ($id === $actorId) {
             return ['ok' => false, 'error' => 'Cannot delete your own active account.'];
         }
+        $this->forgetUserTokens($id);
+        $this->pdo->prepare('DELETE FROM favourites WHERE user_id = :id')->execute([':id' => $id]);
         $this->pdo->prepare('DELETE FROM users WHERE id = :id')->execute([':id' => $id]);
         return ['ok' => true];
     }

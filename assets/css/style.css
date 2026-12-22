@@ -162,8 +162,8 @@ hr.hairline {
   transition: color 0.12s ease, background-color 0.12s ease;
 }
 
-.nav-icon:hover,
-.nav-icon.active {
+/* Same muted tone for the gear and the home icon; brighter only on hover. */
+.nav-icon:hover {
   color: var(--text);
 }
 
@@ -841,11 +841,11 @@ body {
 }
 
 /* Playlist rows: the whole row plays the track */
-#pl-list .track-row {
+:is(#pl-list, #fav-list) .track-row {
   cursor: pointer;
 }
 
-#pl-list .track-row:focus-visible {
+:is(#pl-list, #fav-list) .track-row:focus-visible {
   outline: 2px solid var(--text);
   outline-offset: -2px;
 }
@@ -854,30 +854,32 @@ body {
   background: var(--bg-soft);
 }
 
-/* "Open source" only appears while hovering (or keyboard-focusing) the row */
-#pl-list .track-actions .btn {
-  opacity: 0;
+/* ••• menu button: faint until the row is hovered or focused; always clear on touch screens */
+:is(#pl-list, #fav-list) .row-more {
+  border-color: transparent;
+  color: var(--muted);
+  opacity: 0.45;
   transition: opacity 0.12s ease;
 }
 
-#pl-list .track-row:hover .track-actions .btn,
-#pl-list .track-row:focus-within .track-actions .btn {
+:is(#pl-list, #fav-list) .track-row:hover .row-more,
+:is(#pl-list, #fav-list) .track-row:focus-within .row-more,
+:is(#pl-list, #fav-list) .row-more[aria-expanded="true"] {
   opacity: 1;
 }
 
-/* Touch screens have no hover: keep the link out of the way entirely */
 @media (hover: none) {
-  #pl-list .track-actions {
-    display: none;
+  :is(#pl-list, #fav-list) .row-more {
+    opacity: 1;
   }
 }
 
 /* Failed when played: kept in the list, greyed out and skipped */
-#pl-list .track-row.is-unplayable {
+:is(#pl-list, #fav-list) .track-row.is-unplayable {
   cursor: default;
 }
 
-#pl-list .track-row.is-unplayable:hover {
+:is(#pl-list, #fav-list) .track-row.is-unplayable:hover {
   background: transparent;
 }
 
@@ -923,7 +925,7 @@ body {
   background: rgba(8, 8, 8, 0.08);
 }
 
-#pl-list .track-row.is-playing:focus-visible {
+:is(#pl-list, #fav-list) .track-row.is-playing:focus-visible {
   outline-color: #080808;
 }
 
@@ -1494,8 +1496,17 @@ body.is-scrubbing .np-seek-fill {
     line-height: 21px; /* same line box as the 14px title */
   }
 
-  .track-row .track-actions {
+  /* Phones: number, title, ••• menu */
+  .track-row:has(.row-more) {
+    grid-template-columns: 20px minmax(0, 1fr) 30px;
+  }
+
+  .track-row .track-actions:not(:has(.row-more)) {
     display: none;
+  }
+
+  .track-row .row-more {
+    margin: -4px -6px -4px 0;
   }
 
   /* Library, artists: name + track count only */
@@ -1900,6 +1911,39 @@ body.np-open {
   padding: 0 10px;
 }
 
+/* Seed names under a playlist: links that open the seed popover */
+.seed-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--hairline-strong);
+  text-underline-offset: 3px;
+}
+
+.seed-link:hover,
+.seed-link[aria-expanded="true"] {
+  color: var(--text);
+  text-decoration-color: currentColor;
+}
+
+.seed-link.seed-off {
+  text-decoration-line: line-through;
+  opacity: 0.6;
+}
+
+.seed-pop-sub {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.seed-pop-actions {
+  display: grid;
+}
+
 .btn-danger {
   color: var(--fail);
   border-color: rgba(255, 95, 86, 0.5);
@@ -2168,10 +2212,190 @@ body.np-open {
 
 /* Desktop: index number and the playing row's play / pause button centred in their column */
 @media (min-width: 761px) {
-  #pl-list .track-idx {
+  :is(#pl-list, #fav-list) .track-idx {
     text-align: center;
   }
-  #pl-list .row-toggle {
+  :is(#pl-list, #fav-list) .row-toggle {
     margin: -4px 0;
+  }
+}
+
+/* Under the playlist title: running time | last generated */
+.pl-sub-sep {
+  margin: 0 8px;
+  opacity: 0.5;
+}
+
+.history-delete:hover {
+  color: var(--fail);
+}
+
+/* Blacklist header: filter next to "Unban all" */
+.blacklist-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.blacklist-tools .select-sm {
+  min-width: 150px;
+}
+
+/* Phones: the blacklist filter and "Unban all" go on their own line under the summary */
+@media (max-width: 760px) {
+  [data-history-panel="blacklist"] .group-head {
+    flex-wrap: wrap;
+  }
+
+  .blacklist-tools {
+    width: 100%;
+  }
+
+  .blacklist-tools .select-sm {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+/* ---------- Favourites ---------- */
+.topbar-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: -8px;
+}
+
+.topbar-nav .nav-icon {
+  margin-right: 0;
+}
+
+/* Filled heart: in the favourites (header) or a favourite song (player) */
+.nav-fav.is-on {
+  color: var(--text);
+}
+
+.nav-fav.is-on svg,
+.fav-btn.is-on svg {
+  fill: currentColor;
+}
+
+.player-right .fav-btn svg {
+  color: var(--muted);
+}
+
+.player-right .fav-btn:not(:disabled):hover svg,
+.player-right .fav-btn.is-on svg,
+.np-ban.fav-btn.is-on {
+  color: var(--text);
+}
+
+.fav-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.fav-toolbar {
+  flex-wrap: wrap;
+}
+
+#fav-empty {
+  margin-top: 16px;
+}
+
+#fav-note {
+  margin-bottom: 0;
+}
+
+.fav-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fav-tools .select-sm {
+  min-width: 0;
+}
+
+#fav-shuffle svg,
+#fav-play svg {
+  margin-right: 2px;
+}
+
+.fav-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 18px 0 6px;
+}
+
+/* ••• menu of a song row */
+.row-menu {
+  position: fixed;
+  z-index: 120;
+  min-width: 190px;
+  padding: 6px;
+  background: var(--bg);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+}
+
+.row-menu [data-menu] {
+  display: block;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: calc(var(--radius) - 2px);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.row-menu [data-menu].hidden {
+  display: none;
+}
+
+.row-menu [data-menu]:hover,
+.row-menu [data-menu]:focus-visible {
+  background: rgba(242, 242, 242, 0.08);
+  outline: none;
+}
+
+.row-menu .row-menu-danger {
+  color: var(--fail);
+}
+
+/* Narrower desktop windows: the time readout goes first, so the player buttons keep fitting */
+@media (min-width: 761px) and (max-width: 1080px) {
+  #p-time {
+    display: none;
+  }
+}
+
+/* Phones, Now Playing: bigger cover and bigger heart / add / ban buttons */
+@media (max-width: 760px) {
+  .np-art-frame {
+    width: min(92cqw, 100cqh, 400px);
+  }
+
+  .np-actions {
+    gap: 36px;
+  }
+
+  .np-actions .np-ban {
+    width: 60px;
+    height: 60px;
+  }
+
+  .np-actions .np-ban svg {
+    width: 34px;
+    height: 34px;
   }
 }

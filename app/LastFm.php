@@ -188,7 +188,7 @@ final class LastFm
         $pool = [];
         foreach ($rows as $r) {
             $name = (string)($r['lib_name'] ?: $r['lf_name']);
-            if (isset($exclude[$name])) {
+            if (isset($exclude[$name]) || isset($exclude[App::normalizeText($name)])) {
                 continue;
             }
             $pool[] = [

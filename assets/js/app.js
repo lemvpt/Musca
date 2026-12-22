@@ -15,6 +15,8 @@
     autoSyncAttempted: false,
     autoGenAttempted: false,
     isGenerating: false,
+    seedBans: new Set(), // normalised names of artists excluded as seeds
+    favs: { items: [], byKey: new Map(), loaded: false, sort: 'added_desc', perPage: 'all', page: 1 },
   };
 
   function csrf() {
@@ -94,17 +96,37 @@
     return `${days} ${days === 1 ? 'day' : 'days'} ago`;
   }
 
+  // Total running time of the playable tracks, shown before the date the playlist was made.
+  function renderPlaylistRuntime() {
+    const el = document.getElementById('pl-runtime');
+    if (!el) return;
+    const pl = appState.playlist;
+    const sec = pl ? visibleTracks(pl).filter((t) => !isUnplayable(t))
+      .reduce((sum, t) => sum + Math.max(0, Number(t.duration_sec) || 0), 0) : 0;
+    el.classList.toggle('hidden', sec <= 0);
+    if (sec <= 0) return;
+    // Hours and minutes, e.g. 01:32, or 00:47 under an hour.
+    const mins = Math.round(sec / 60);
+    const text = [Math.floor(mins / 60), mins % 60].map((n) => String(n).padStart(2, '0')).join(':');
+    el.innerHTML = `${text}<span class="pl-sub-sep" aria-hidden="true">|</span>`;
+    const hms = [Math.floor(sec / 3600), Math.floor(sec / 60) % 60, sec % 60].map((n) => String(n).padStart(2, '0')).join(':');
+    el.title = `Total running time: ${hms}`;
+  }
+
   function renderLastGeneratedLabel(iso) {
     const el = document.getElementById('pl-last-gen');
     if (!el) return;
     const formatted = formatLastGenerated(iso);
-    el.textContent = `Last generated: ${formatted}`;
-    el.title = iso ? formatDate(iso) : '';
+    el.textContent = formatted;
+    el.title = iso ? `Generated ${formatDate(iso)}` : '';
   }
 
   const ICONS = {
     play: '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M6 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 6 4.5z"/></svg>',
     pause: '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><rect x="6" y="4.5" width="4" height="15" rx="1"/><rect x="14" y="4.5" width="4" height="15" rx="1"/></svg>',
+    more: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5.5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="18.5" r="1.7"/></svg>',
+    shuffle: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>',
+    trash: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l.9 12.2a1.5 1.5 0 0 0 1.5 1.3h6.2a1.5 1.5 0 0 0 1.5-1.3L17.5 7"/><path d="M10.25 11v5.5M13.75 11v5.5"/></svg>',
     open: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>',
   };
 
@@ -127,6 +149,7 @@
 
   function playerNotice(msg, { sticky = false } = {}) {
     showNotice('pl-note', msg);
+    showNotice('fav-note', msg);
     if (!isPhone()) return;
     let el = document.getElementById('toast');
     if (!el) {
@@ -149,9 +172,14 @@
     window.MuscaPlayer.onTrackChange((idx) => {
       highlightPlayingRow(idx);
       updateLidarrButtons();
+      updateFavButtons();
     });
     window.MuscaPlayer.onPlayState(() => updateRowToggles());
     window.MuscaPlayer.onResolveNeeded(async (track) => {
+      if (track.fav_id) {
+        const res = await api('api/favourites.php?action=resolve', { method: 'POST', body: { id: track.fav_id } });
+        return res.data.ok && res.data.item ? favTrack(res.data.item) : null;
+      }
       const { data } = await api('api/playlist.php?action=resolve_track', {
         method: 'POST',
         body: { id: track.id },
@@ -163,11 +191,24 @@
       return null;
     });
     window.MuscaPlayer.onSourceSwitched((track, alt) => {
+      if (track.fav_id) {
+        api('api/favourites.php?action=set_source', { method: 'POST', body: { id: track.fav_id, source_id: alt.id } });
+        return;
+      }
       api('api/playlist.php?action=set_source', { method: 'POST', body: { id: track.id, source_id: alt.id } });
     });
     initBanPopover();
+    initSeedPopover();
+    initRowMenu();
+    initFavourites();
     initLidarrButtons();
     window.MuscaPlayer.onUnplayable((track, reason) => {
+      if (track.fav_id) {
+        // A favourite is kept; it is only skipped this time.
+        document.querySelectorAll(`#fav-list .track-row[data-track-id="${Number(track.id)}"]`).forEach(markRowUnplayable);
+        playerNotice(`Skipped ${track.artist_name} — ${track.title}: it didn't play.`);
+        return;
+      }
       const own = (appState.playlist?.tracks || []).find((t) => Number(t.id) === Number(track.id));
       if (own) own.play_state = 'unplayable';
       document.querySelectorAll(`#pl-list .track-row[data-track-id="${Number(track.id)}"]`).forEach(markRowUnplayable);
@@ -225,6 +266,8 @@
     // Settings is open to everyone (Account / Sign out); admin-only sections are hidden by CSS.
     document.body.classList.toggle('is-admin', appState.user.role === 'admin');
     loadLidarrState();
+    loadSeedBans();
+    loadFavourites();
 
     // Back from Google sign-in (?yt=...): open Services › Youtube and say how it went.
     const ytResult = new URLSearchParams(window.location.search).get('yt');
@@ -276,10 +319,23 @@
       navBtn.querySelector('.nav-ico-settings')?.classList.toggle('hidden', inSettings);
     }
 
+    // The heart opens the favourites; there it is filled and leads back to the playlist.
+    const favBtn = document.getElementById('nav-favs');
+    if (favBtn) {
+      const inFavs = route === 'favourites';
+      favBtn.dataset.route = inFavs ? 'playlist' : 'favourites';
+      favBtn.classList.remove('active');
+      favBtn.classList.toggle('is-on', inFavs);
+      const label = inFavs ? 'Back to playlist' : 'Favourites';
+      favBtn.setAttribute('aria-label', label);
+      favBtn.title = label;
+    }
+
     if (opts.skipLoad) return;
 
     if (route === 'playlist') loadPlaylist();
     if (route === 'settings') loadSettings();
+    if (route === 'favourites') loadFavourites();
   }
 
   function bindGlobalEvents() {
@@ -373,6 +429,8 @@
     document.querySelectorAll('[data-history-tab]').forEach((tab) => {
       tab.addEventListener('click', () => showHistoryTab(tab.dataset.historyTab));
     });
+    document.getElementById('blacklist-clear')?.addEventListener('click', clearBlacklist);
+    document.getElementById('blacklist-filter')?.addEventListener('change', () => renderBlacklist(appState.blacklistItems || []));
 
     // Settings controls
     document.getElementById('settings-form').addEventListener('submit', saveSettings);
@@ -510,10 +568,118 @@
   function renderPlaylistHeader(pl) {
     document.getElementById('pl-title').textContent = playlistTitle(pl);
     renderYouTubeButtons(pl);
-    const seedsText = (pl.seeds || []).join(', ');
+    // Each seed opens a small dialog to stop (or resume) using that artist as a seed.
+    const seedsHtml = (pl.seeds || []).map((name) => {
+      const off = appState.seedBans.has(normalizeName(name));
+      return `<button type="button" class="seed-link${off ? ' seed-off' : ''}" data-seed="${escapeHtml(name)}" aria-haspopup="dialog"`
+        + ` title="${off ? 'Not used as a seed any more' : 'Seed artist: click to stop using it'}">${escapeHtml(name)}</button>`;
+    }).join(', ');
     document.getElementById('pl-meta').innerHTML =
       `<div><span class="playlist-footer-label">Engine</span> ${escapeHtml(pl.engine_used || '—')}</div>`
-      + (seedsText ? `<div><span class="playlist-footer-label">Seeds</span> ${escapeHtml(seedsText)}</div>` : '');
+      + (seedsHtml ? `<div><span class="playlist-footer-label">Seeds</span> ${seedsHtml}</div>` : '');
+  }
+
+  // Same as the server's App::normalizeText, so names match blacklist keys.
+  function normalizeName(str) {
+    return String(str || '').trim().toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]+/gu, ' ').replace(/\s+/gu, ' ').trim();
+  }
+
+  function setSeedBans(items) {
+    appState.seedBans = new Set((items || []).filter((i) => i.kind === 'seed')
+      .map((i) => String(i.item_key).slice('seed:'.length)));
+  }
+
+  async function loadSeedBans() {
+    const { data } = await api('api/playlist.php?action=blacklist_list');
+    if (!data.ok) return;
+    setSeedBans(data.items);
+    if (appState.playlist) renderPlaylistHeader(appState.playlist);
+  }
+
+  // Place a popover above (or below) the element that opened it, inside the window.
+  function placePopover(pop, btn, alignRight) {
+    const r = btn.getBoundingClientRect();
+    const w = pop.offsetWidth;
+    const h = pop.offsetHeight;
+    const left = isPhone()
+      ? Math.round((window.innerWidth - w) / 2)
+      : Math.max(8, Math.min(window.innerWidth - w - 8, alignRight ? r.right - w : r.left));
+    const top = r.top - h - 8 >= 8 ? r.top - h - 8 : r.bottom + 8;
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+  }
+
+  // --- Seed popover: stop or resume using an artist as a seed for new playlists ---
+  function initSeedPopover() {
+    const pop = document.getElementById('seed-pop');
+    const meta = document.getElementById('pl-meta');
+    if (!pop || !meta) return;
+    const action = pop.querySelector('[data-seed-action]');
+    let anchor = null;
+    let name = '';
+
+    const close = () => {
+      pop.classList.add('hidden');
+      if (anchor) anchor.setAttribute('aria-expanded', 'false');
+      anchor = null;
+    };
+
+    meta.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-seed]');
+      if (!btn) return;
+      e.stopPropagation();
+      if (anchor === btn) { close(); return; }
+      close();
+      anchor = btn;
+      name = btn.dataset.seed;
+      const off = appState.seedBans.has(normalizeName(name));
+      document.getElementById('seed-pop-title').textContent = name;
+      document.getElementById('seed-pop-sub').textContent = off
+        ? 'Not used as a seed for new playlists.'
+        : 'Seed artist: new playlists are built from artists like this one.';
+      action.textContent = off ? 'Use as seed again' : 'Don\u2019t use as seed';
+      action.classList.toggle('btn-danger', !off);
+      pop.classList.remove('hidden');
+      btn.setAttribute('aria-expanded', 'true');
+      placePopover(pop, btn, false);
+      action.focus();
+    });
+
+    action.addEventListener('click', async () => {
+      const n = name;
+      const key = 'seed:' + normalizeName(n);
+      const off = appState.seedBans.has(normalizeName(n));
+      close();
+      const { data } = off
+        ? await api('api/playlist.php?action=blacklist_remove', { method: 'POST', body: { key } })
+        : await api('api/playlist.php?action=seed_exclude', { method: 'POST', body: { name: n } });
+      if (!data.ok) {
+        playerNotice(data.error || 'Could not change this seed.');
+        return;
+      }
+      if (off) appState.seedBans.delete(normalizeName(n));
+      else appState.seedBans.add(normalizeName(n));
+      appState.blacklistChanged = true;
+      if (appState.playlist) renderPlaylistHeader(appState.playlist);
+      playerNotice(off
+        ? `${n} can be used as a seed again.`
+        : `${n} won't be used as a seed for new playlists. Undo it in Settings › History › Blacklist.`);
+    });
+
+    document.addEventListener('pointerdown', (e) => {
+      if (!anchor || pop.contains(e.target) || anchor.contains(e.target)) return;
+      close();
+    }, true);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && anchor) {
+        const a = anchor;
+        close();
+        a.focus();
+        e.stopPropagation();
+      }
+    }, true);
+    window.addEventListener('resize', close);
   }
 
   // --- YouTube Music: copy playlists into the connected YouTube account ---
@@ -681,17 +847,8 @@
       document.getElementById('ban-pop-artist').textContent = track.artist_name || '';
       pop.classList.remove('hidden');
       btn.setAttribute('aria-expanded', 'true');
-      // Above the button, right edges lined up, kept inside the window.
-      const r = btn.getBoundingClientRect();
-      const w = pop.offsetWidth;
-      const h = pop.offsetHeight;
       // Phones: centred across the screen. Desktop: right edges lined up with the button.
-      const left = isPhone()
-        ? Math.round((window.innerWidth - w) / 2)
-        : Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w));
-      const top = r.top - h - 8 >= 8 ? r.top - h - 8 : r.bottom + 8;
-      pop.style.left = `${left}px`;
-      pop.style.top = `${top}px`;
+      placePopover(pop, btn, true);
       pop.querySelector('[data-ban-scope="track"]').focus();
     };
 
@@ -706,29 +863,10 @@
     });
 
     pop.querySelectorAll('[data-ban-scope]').forEach((b) => {
-      b.addEventListener('click', async () => {
+      b.addEventListener('click', () => {
         const t = track;
-        const scope = b.dataset.banScope;
         close();
-        if (!t) return;
-        const { data } = await api('api/playlist.php?action=blacklist', { method: 'POST', body: { id: t.id, scope } });
-        if (!data.ok) {
-          playerNotice(data.error || 'Could not blacklist this track.');
-          return;
-        }
-        const ids = new Set((data.ids || []).map(Number));
-        ids.add(Number(t.id));
-        (appState.playlist?.tracks || []).forEach((x) => { if (ids.has(Number(x.id))) x.play_state = 'blocked'; });
-        window.MuscaPlayer.blockTracks([...ids]);
-        renderPlaylistTracks(visibleTracks(appState.playlist));
-        const yt = data.youtube || {};
-        // A playlist that was busy being sent is pruned from here once the send lets go.
-        (yt.busy || []).forEach((pid) => sendToYouTube(pid, { quiet: true, mode: 'prune' }));
-        const fromYt = yt.removed ? ` Removed from YouTube Music too (${yt.removed}).` : '';
-        playerNotice((scope === 'artist'
-          ? `Banned ${t.artist_name}: none of their tracks will be suggested again.`
-          : `Disabled ${t.artist_name} — ${t.title}: it won't be suggested again.`) + fromYt
-          + (yt.error ? ` YouTube: ${String(yt.error).replace(/^YouTube:\s*/, '')}` : ''));
+        if (t) banTrack(t, b.dataset.banScope);
       });
     });
 
@@ -745,6 +883,331 @@
       }
     }, true);
     window.addEventListener('resize', close);
+  }
+
+  /**
+   * Disable a track or ban its artist. Playlist tracks go by id; songs played from the favourites
+   * by artist and title. Banned tracks are greyed out and skipped, and taken off YouTube Music.
+   */
+  async function banTrack(t, scope) {
+    const body = Number(t.id) > 0 ? { id: t.id, scope } : { artist: t.artist_name, title: t.title, scope };
+    const { data } = await api('api/playlist.php?action=blacklist', { method: 'POST', body });
+    if (!data.ok) {
+      playerNotice(data.error || 'Could not blacklist this track.');
+      return;
+    }
+    const ids = new Set((data.ids || []).map(Number));
+    const cur = window.MuscaPlayer.getCurrentTrack();
+    // The song being played is skipped too (also when it is a favourite).
+    if (cur && favKey(cur.artist_name, cur.title) === favKey(t.artist_name, t.title)) ids.add(Number(cur.id));
+    if (cur && scope === 'artist' && normalizeName(cur.artist_name) === normalizeName(t.artist_name)) ids.add(Number(cur.id));
+    ids.add(Number(t.id));
+    (appState.playlist?.tracks || []).forEach((x) => { if (ids.has(Number(x.id))) x.play_state = 'blocked'; });
+    window.MuscaPlayer.blockTracks([...ids]);
+    if (appState.playlist) renderPlaylistTracks(visibleTracks(appState.playlist));
+    const yt = data.youtube || {};
+    // A playlist that was busy being sent is pruned from here once the send lets go.
+    (yt.busy || []).forEach((pid) => sendToYouTube(pid, { quiet: true, mode: 'prune' }));
+    const fromYt = yt.removed ? ` Removed from YouTube Music too (${yt.removed}).` : '';
+    playerNotice((scope === 'artist'
+      ? `Banned ${t.artist_name}: none of their tracks will be suggested again.`
+      : `Disabled ${t.artist_name} — ${t.title}: it won't be suggested again.`) + fromYt
+      + (yt.error ? ` YouTube: ${String(yt.error).replace(/^YouTube:\s*/, '')}` : ''));
+  }
+
+  // --- Favourites ---
+  const favKey = (artist, title) => `${normalizeName(artist)}::${normalizeName(title)}`;
+  const isFavourite = (t) => !!t && appState.favs.byKey.has(favKey(t.artist_name, t.title));
+
+  /** A favourite as a player track: its id is negative so it never matches a playlist track. */
+  function favTrack(f) {
+    return { ...f, id: -Number(f.id), fav_id: Number(f.id), play_state: 'ok' };
+  }
+
+  function setFavItems(items) {
+    const favs = appState.favs;
+    favs.items = items || [];
+    favs.byKey = new Map(favs.items.map((f) => [favKey(f.artist_name, f.title), f]));
+    favs.loaded = true;
+  }
+
+  async function loadFavourites() {
+    const { data } = await api('api/favourites.php?action=list');
+    if (!data.ok) return;
+    setFavItems(data.items);
+    favsChanged();
+  }
+
+  /** Repaint everything that shows favourites. */
+  function favsChanged() {
+    updateFavButtons();
+    if (appState.route === 'favourites') renderFavourites();
+    const panel = document.querySelector('[data-history-panel="favourites"]');
+    if (panel && !panel.classList.contains('hidden')) renderFavouritesHistory();
+  }
+
+  /** Add or remove a song from the favourites. `t` is a playlist track, a favourite, or the playing track. */
+  async function toggleFavourite(t) {
+    if (!t) return;
+    const existing = appState.favs.byKey.get(favKey(t.artist_name, t.title));
+    if (existing) {
+      const { data } = await api('api/favourites.php?action=remove', { method: 'POST', body: { id: existing.id } });
+      if (!data.ok) { playerNotice(data.error || 'Could not remove the favourite.'); return; }
+      setFavItems(appState.favs.items.filter((f) => f.id !== existing.id));
+      playerNotice(`Removed ${t.artist_name} — ${t.title} from your favourites.`);
+    } else {
+      if (!(Number(t.id) > 0)) return;
+      const { data } = await api('api/favourites.php?action=add', { method: 'POST', body: { track_id: t.id } });
+      if (!data.ok || !data.item) { playerNotice(data.error || 'Could not add the favourite.'); return; }
+      setFavItems([data.item, ...appState.favs.items.filter((f) => f.id !== data.item.id)]);
+      playerNotice(`Added ${t.artist_name} — ${t.title} to your favourites.`);
+    }
+    favsChanged();
+  }
+
+  /** Heart buttons in the player bar and the Now Playing sheet follow the playing song. */
+  function updateFavButtons() {
+    const cur = window.MuscaPlayer.getCurrentTrack();
+    const on = isFavourite(cur);
+    ['p-fav', 'np-fav'].forEach((id) => {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      btn.disabled = !cur;
+      btn.classList.toggle('is-on', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      const label = on ? 'Remove from favourites' : 'Add to favourites';
+      btn.setAttribute('aria-label', label);
+      if (btn.id === 'p-fav') btn.title = label;
+    });
+  }
+
+  const byText = (x, y) => normalizeName(x).localeCompare(normalizeName(y), undefined, { numeric: true });
+  const FAV_SORTS = {
+    added_desc: (a, b) => b.id - a.id,
+    added_asc: (a, b) => a.id - b.id,
+    artist: (a, b) => byText(a.artist_name, b.artist_name) || byText(a.title, b.title),
+    title: (a, b) => byText(a.title, b.title) || byText(a.artist_name, b.artist_name),
+    year_desc: (a, b) => (Number(b.release_year) || 0) - (Number(a.release_year) || 0) || b.id - a.id,
+  };
+
+  const sortedFavs = () => appState.favs.items.slice().sort(FAV_SORTS[appState.favs.sort] || FAV_SORTS.added_desc);
+
+  function renderFavourites() {
+    const favs = appState.favs;
+    const all = sortedFavs();
+    const per = favs.perPage === 'all' ? all.length || 1 : Number(favs.perPage);
+    const pages = Math.max(1, Math.ceil(all.length / per));
+    favs.page = Math.min(Math.max(1, favs.page), pages);
+    const start = (favs.page - 1) * per;
+    const shown = all.slice(start, start + per);
+
+    const total = all.reduce((sum, f) => sum + Math.max(0, Number(f.duration_sec) || 0), 0);
+    const mins = Math.round(total / 60);
+    const runtime = total > 0 ? `${[Math.floor(mins / 60), mins % 60].map((n) => String(n).padStart(2, '0')).join(':')}<span class="pl-sub-sep" aria-hidden="true">|</span>` : '';
+    document.getElementById('fav-sub').innerHTML = favs.loaded
+      ? `${runtime}${all.length} ${all.length === 1 ? 'song' : 'songs'}` : '';
+    document.getElementById('fav-play').disabled = !all.length;
+    document.getElementById('fav-shuffle').disabled = !all.length;
+
+    const list = document.getElementById('fav-list');
+    const empty = document.getElementById('fav-empty');
+    empty.classList.toggle('hidden', !favs.loaded || all.length > 0);
+    const cur = window.MuscaPlayer.getCurrentTrack();
+    const playingKey = cur ? favKey(cur.artist_name, cur.title) : '';
+    list.innerHTML = shown.map((f, i) => {
+      const t = favTrack(f);
+      const idx = start + i;
+      const d = new Date(f.created_at);
+      const added = Number.isNaN(d.getTime()) ? '' : `Added ${d.toISOString().slice(0, 10)}`;
+      return `
+        <div class="track-row${playingKey && favKey(f.artist_name, f.title) === playingKey ? ' is-playing' : ''}" data-track-idx="${idx}" data-track-id="${t.id}" data-fav-id="${f.id}" data-key="${escapeHtml(favKey(f.artist_name, f.title))}" role="listitem" tabindex="0" aria-label="Play ${escapeHtml(f.title)} by ${escapeHtml(f.artist_name)}">
+          <div class="track-idx"><span class="track-num">${String(idx + 1).padStart(2, '0')}</span><button type="button" class="row-toggle" tabindex="-1"></button></div>
+          <div class="track-main">
+            <div class="track-title">${escapeHtml(f.title)}</div>
+            <div class="track-artist">${trackSubline(f)}</div>
+          </div>
+          <div class="track-reason">${added}</div>
+          <div class="track-dur">${formatDuration(Number(f.duration_sec))}</div>
+          <div class="track-actions">${rowMoreButton()}</div>
+        </div>
+      `;
+    }).join('');
+    bindTrackRows(list, (idx) => playFavourites(idx, false));
+
+    const pager = document.getElementById('fav-pager');
+    pager.classList.toggle('hidden', pages <= 1);
+    document.getElementById('fav-page').textContent = `Page ${favs.page} of ${pages}`;
+    document.getElementById('fav-prev').disabled = favs.page <= 1;
+    document.getElementById('fav-next').disabled = favs.page >= pages;
+  }
+
+  /** Play the favourites in the shown order from `idx`, or all of them shuffled. */
+  function playFavourites(idx, shuffle) {
+    const tracks = sortedFavs().map(favTrack);
+    if (!tracks.length) return;
+    if (shuffle) {
+      for (let i = tracks.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [tracks[i], tracks[j]] = [tracks[j], tracks[i]];
+      }
+    }
+    window.MuscaPlayer.setQueue(tracks);
+    appState.queuePlaylistId = 'favourites';
+    window.MuscaPlayer.playAt(shuffle ? 0 : idx);
+  }
+
+  function initFavourites() {
+    document.getElementById('fav-play')?.addEventListener('click', () => playFavourites(0, false));
+    document.getElementById('fav-shuffle')?.addEventListener('click', () => playFavourites(0, true));
+    document.getElementById('fav-sort')?.addEventListener('change', (e) => {
+      appState.favs.sort = e.target.value;
+      appState.favs.page = 1;
+      renderFavourites();
+    });
+    document.getElementById('fav-per-page')?.addEventListener('change', (e) => {
+      appState.favs.perPage = e.target.value;
+      appState.favs.page = 1;
+      renderFavourites();
+    });
+    const turn = (d) => {
+      appState.favs.page += d;
+      renderFavourites();
+      document.getElementById('view-favourites').scrollIntoView({ block: 'start' });
+    };
+    document.getElementById('fav-prev')?.addEventListener('click', () => turn(-1));
+    document.getElementById('fav-next')?.addEventListener('click', () => turn(1));
+    ['p-fav', 'np-fav'].forEach((id) => {
+      document.getElementById(id)?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleFavourite(window.MuscaPlayer.getCurrentTrack());
+      });
+    });
+  }
+
+  /** Favourites tab in Settings › History: a plain list with remove buttons and a CSV export. */
+  function renderFavouritesHistory() {
+    const list = document.getElementById('favs-history-list');
+    const meta = document.getElementById('favs-history-meta');
+    if (!list || !meta) return;
+    const items = appState.favs.items;
+    meta.textContent = items.length
+      ? `${items.length} favourite ${items.length === 1 ? 'song' : 'songs'}, newest first`
+      : 'Songs you mark with the heart, newest first.';
+    if (!items.length) {
+      list.innerHTML = '<div class="empty-state"><p class="muted">No favourites yet. Use the heart in the player, or the ••• menu on a song.</p></div>';
+      return;
+    }
+    list.innerHTML = items.map((f) => {
+      const d = new Date(f.created_at);
+      const date = Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
+      return `
+        <div class="blacklist-row">
+          <div class="track-main">
+            <div class="track-title">${escapeHtml(f.title)}</div>
+            <div class="track-artist">${trackSubline(f)}</div>
+          </div>
+          <div class="history-date mono-sm">${date}</div>
+          <div class="track-actions">
+            <button type="button" class="btn btn-ghost btn-icon-sm history-delete" data-fav-remove="${Number(f.id)}" title="Remove from favourites" aria-label="Remove ${escapeHtml(f.title)} from favourites">${ICONS.trash}</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+    list.querySelectorAll('[data-fav-remove]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const f = appState.favs.items.find((x) => x.id === Number(btn.dataset.favRemove));
+        btn.disabled = true;
+        toggleFavourite(f);
+      });
+    });
+  }
+
+  // --- Row menu (•••): YouTube, Bandcamp, favourite, ban artist ---
+  const rowMoreButton = () => `<button type="button" class="btn btn-ghost btn-icon-sm row-more" aria-haspopup="menu" aria-expanded="false" title="More" aria-label="More options">${ICONS.more}</button>`;
+
+  /** Find the track behind a row in the playlist or the favourites. */
+  function trackForRow(row) {
+    if (row.dataset.favId) {
+      const f = appState.favs.items.find((x) => x.id === Number(row.dataset.favId));
+      return f ? favTrack(f) : null;
+    }
+    return (appState.playlist?.tracks || []).find((t) => Number(t.id) === Number(row.dataset.trackId)) || null;
+  }
+
+  function initRowMenu() {
+    const menu = document.getElementById('row-menu');
+    if (!menu) return;
+    let anchor = null;
+    let track = null;
+
+    const close = () => {
+      menu.classList.add('hidden');
+      if (anchor) anchor.setAttribute('aria-expanded', 'false');
+      anchor = null;
+      track = null;
+    };
+
+    const open = (btn) => {
+      const row = btn.closest('.track-row');
+      track = row ? trackForRow(row) : null;
+      if (!track) return;
+      anchor = btn;
+      const artist = encodeURIComponent(track.artist_name || '');
+      menu.querySelector('[data-menu="youtube"]').href = `https://www.youtube.com/results?search_query=${artist}&sp=EgIQAg%253D%253D`;
+      menu.querySelector('[data-menu="bandcamp"]').href = `https://bandcamp.com/search?q=${artist}&item_type=b`;
+      const fav = isFavourite(track);
+      const favItem = menu.querySelector('[data-menu="fav"]');
+      favItem.textContent = fav ? 'Remove favourite' : 'Add favourite';
+      // A playlist track can be added; a song in the favourites can only be removed.
+      favItem.classList.toggle('hidden', !fav && !(Number(track.id) > 0));
+      menu.querySelector('[data-menu="ban"]').textContent = `Ban ${track.artist_name || 'artist'}`;
+      menu.classList.remove('hidden');
+      btn.setAttribute('aria-expanded', 'true');
+      placePopover(menu, btn, true);
+      menu.querySelector('[data-menu]').focus();
+    };
+
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest('.row-more');
+      if (!btn) return;
+      e.stopPropagation();
+      if (anchor === btn) close();
+      else { close(); open(btn); }
+    });
+
+    menu.querySelectorAll('a[data-menu]').forEach((a) => a.addEventListener('click', () => setTimeout(close, 0)));
+    menu.querySelector('[data-menu="fav"]').addEventListener('click', () => {
+      const t = track;
+      close();
+      toggleFavourite(t);
+    });
+    menu.querySelector('[data-menu="ban"]').addEventListener('click', () => {
+      const t = track;
+      close();
+      if (t) banTrack(t, 'artist');
+    });
+
+    menu.addEventListener('keydown', (e) => {
+      const items = [...menu.querySelectorAll('[data-menu]:not(.hidden)')];
+      const i = items.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') { e.preventDefault(); (items[i + 1] || items[0]).focus(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); (items[i - 1] || items[items.length - 1]).focus(); }
+      else if (e.key === 'Tab') close();
+    });
+    document.addEventListener('pointerdown', (e) => {
+      if (!anchor || menu.contains(e.target) || anchor.contains(e.target)) return;
+      close();
+    }, true);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && anchor) {
+        const a = anchor;
+        close();
+        a.focus();
+        e.stopPropagation();
+      }
+    }, true);
+    window.addEventListener('resize', close);
+    window.addEventListener('scroll', close, { passive: true });
   }
 
   // --- Lidarr: add the playing artist for monitoring (admins only) ---
@@ -846,13 +1309,17 @@
           </div>
           <div class="track-reason">${escapeHtml(t.recommendation_reason || '')}</div>
           <div class="track-dur">${formatDuration(Number(t.duration_sec))}</div>
-          <div class="track-actions">
-            ${t.source_url ? `<a class="btn btn-ghost btn-icon-sm" href="${escapeHtml(t.source_url)}" target="_blank" rel="noopener" title="Open source" aria-label="Open source">${ICONS.open}</a>` : ''}
-          </div>
+          <div class="track-actions">${rowMoreButton()}</div>
         </div>
       `;
     }).join('');
 
+    bindTrackRows(list, (idx) => playShown(idx));
+    renderPlaylistRuntime();
+  }
+
+  /** Clicks and keys on track rows (playlist and favourites): the row plays, its number toggles. */
+  function bindTrackRows(list, playIdx) {
     // The playing row's number turns into a play / pause toggle.
     list.querySelectorAll('.row-toggle').forEach((btn) => {
       btn.addEventListener('click', (e) => {
@@ -862,11 +1329,11 @@
     });
     updateRowToggles();
 
-    // The whole row plays the track; the "open source" link keeps its own click.
+    // The whole row plays the track; the ••• menu keeps its own click.
     list.querySelectorAll('.track-row').forEach((row) => {
       const play = () => {
         if (row.classList.contains('is-unplayable')) return;
-        playShown(Number(row.dataset.trackIdx));
+        playIdx(Number(row.dataset.trackIdx));
       };
       row.addEventListener('click', (e) => {
         if (e.target.closest('a, button')) return;
@@ -899,13 +1366,19 @@
     document.querySelectorAll('#pl-list .track-row').forEach((row) => {
       row.classList.toggle('is-playing', id > 0 && Number(row.dataset.trackId) === id && !row.classList.contains('is-unplayable'));
     });
+    // Favourites: the playing song is marked wherever it is playing from (playlist or favourites).
+    const cur = window.MuscaPlayer.getCurrentTrack();
+    const key = cur ? favKey(cur.artist_name, cur.title) : '';
+    document.querySelectorAll('#fav-list .track-row').forEach((row) => {
+      row.classList.toggle('is-playing', !!key && row.dataset.key === key && !row.classList.contains('is-unplayable'));
+    });
     updateRowToggles();
   }
 
   /** The playing row shows a play / pause button in place of its number. */
   function updateRowToggles() {
     const playing = window.MuscaPlayer.isPlaying();
-    document.querySelectorAll('#pl-list .row-toggle').forEach((btn) => {
+    document.querySelectorAll('#pl-list .row-toggle, #fav-list .row-toggle').forEach((btn) => {
       const want = playing ? 'pause' : 'play';
       if (btn.dataset.icon === want) return;
       btn.dataset.icon = want;
@@ -966,6 +1439,7 @@
             row.querySelector('.track-artist').innerHTML = trackSubline(t);
             row.querySelector('.track-dur').textContent = formatDuration(Number(t.duration_sec));
           });
+          renderPlaylistRuntime();
         }
         if (!data.remaining && shown && Number(shown.id) === Number(data.id)) break;
       }
@@ -1365,35 +1839,54 @@
       p.classList.toggle('hidden', p.dataset.historyPanel !== name);
     });
     if (name === 'blacklist') loadBlacklist();
+    else if (name === 'favourites') { renderFavouritesHistory(); loadFavourites(); }
     else loadHistory();
   }
 
   function renderBlacklist(items) {
     const list = document.getElementById('blacklist-list');
     const meta = document.getElementById('blacklist-meta');
-    const artists = items.filter((i) => i.kind === 'artist').length;
-    const tracks = items.length - artists;
+    appState.blacklistItems = items;
+    setSeedBans(items);
+    const count = (kind) => items.filter((i) => i.kind === kind).length;
+    const tracks = count('track');
+    const artists = count('artist');
+    const seeds = count('seed');
+    const clearAll = document.getElementById('blacklist-clear');
+    if (clearAll) clearAll.classList.toggle('hidden', !items.length);
+    const filterEl = document.getElementById('blacklist-filter');
+    if (filterEl) filterEl.classList.toggle('hidden', !items.length);
+    const filter = filterEl?.value || 'all';
     meta.textContent = items.length
-      ? `${tracks} disabled ${tracks === 1 ? 'track' : 'tracks'} · ${artists} banned ${artists === 1 ? 'artist' : 'artists'}`
-      : 'Disabled tracks and banned artists are never suggested again.';
+      ? [`${tracks} disabled ${tracks === 1 ? 'track' : 'tracks'}`,
+        `${artists} banned ${artists === 1 ? 'artist' : 'artists'}`,
+        `${seeds} excluded ${seeds === 1 ? 'seed' : 'seeds'}`].join(' · ')
+      : 'Disabled tracks and banned artists are never suggested again; excluded seeds are never used to find new ones.';
     if (!items.length) {
-      list.innerHTML = '<div class="empty-state"><p class="muted">Nothing blacklisted. Use the ban button in the player to disable a track or ban an artist.</p></div>';
+      list.innerHTML = '<div class="empty-state"><p class="muted">Nothing blacklisted. Use the ban button in the player to disable a track or ban an artist, or click a seed under a playlist to stop using it.</p></div>';
       return;
     }
-    list.innerHTML = items.map((i) => {
-      const isArtist = i.kind === 'artist';
+    // Artist entries say why: banned from recommendations, or excluded as a seed.
+    const kindLabel = { artist: 'Recommendation', seed: 'Seed', track: 'Track disabled' };
+    const shown = filter === 'all' ? items : items.filter((i) => i.kind === filter);
+    if (!shown.length) {
+      list.innerHTML = '<div class="empty-state"><p class="muted">Nothing of this kind on the blacklist.</p></div>';
+      return;
+    }
+    list.innerHTML = shown.map((i) => {
+      const isTrack = i.kind === 'track';
       const d = new Date(i.created_at);
       const date = Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
-      const label = isArtist ? 'Remove artist ban' : 'Enable track again';
+      const label = i.kind === 'seed' ? 'Use as seed again' : (isTrack ? 'Enable track again' : 'Remove artist ban');
       return `
         <div class="blacklist-row">
           <div class="track-main">
-            <div class="track-title">${escapeHtml(isArtist ? i.artist_name : (i.title || ''))}</div>
-            <div class="track-artist">${isArtist ? 'Artist banned' : `${escapeHtml(i.artist_name)} · Track disabled`}</div>
+            <div class="track-title">${escapeHtml(isTrack ? (i.title || '') : i.artist_name)}</div>
+            <div class="track-artist">${isTrack ? `${escapeHtml(i.artist_name)} · ` : ''}${kindLabel[i.kind] || escapeHtml(i.kind)}</div>
           </div>
           <div class="history-date mono-sm">${date}</div>
           <div class="track-actions">
-            <button type="button" class="btn btn-ghost btn-sm" data-unban="${escapeHtml(i.item_key)}" title="${label}" aria-label="${label}">${isArtist ? 'Unban' : 'Enable'}</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-unban="${escapeHtml(i.item_key)}" title="${label}" aria-label="${label}">Unban</button>
           </div>
         </div>
       `;
@@ -1410,6 +1903,15 @@
         }
       });
     });
+  }
+
+  async function clearBlacklist() {
+    if (!window.confirm('Unban everything on the blacklist? Disabled tracks, banned artists and excluded seeds can all be suggested or used again.')) return;
+    const { data } = await api('api/playlist.php?action=blacklist_clear', { method: 'POST' });
+    if (data.ok) {
+      renderBlacklist([]);
+      appState.blacklistChanged = true;
+    }
   }
 
   async function loadBlacklist() {
@@ -1450,8 +1952,7 @@
           <div class="history-time mono-sm">${timePart}</div>
           <div class="track-dur history-count">${Number(p.track_count)} tracks</div>
           <div class="track-actions">
-            <button type="button" class="btn btn-ghost btn-icon-sm" data-history-play="${Number(p.id)}" title="Play playlist" aria-label="Play playlist">${ICONS.play}</button>
-            <button type="button" class="btn btn-ghost btn-icon-sm" data-history-open="${Number(p.id)}" title="Open playlist" aria-label="Open playlist">${ICONS.open}</button>
+            <button type="button" class="btn btn-ghost btn-icon-sm history-delete admin-only" data-history-delete="${Number(p.id)}" data-label="${escapeHtml(idx)}" title="Delete playlist" aria-label="Delete playlist ${escapeHtml(idx)}">${ICONS.trash}</button>
           </div>
         </div>
       `;
@@ -1465,15 +1966,27 @@
       });
     });
 
-    list.querySelectorAll('[data-history-play]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        navigate('playlist', { skipLoad: true });
-        await loadPlaylist(Number(btn.dataset.historyPlay));
-        if (appState.playlist?.tracks?.length) {
-          playShown(0);
-        }
-      });
+    list.querySelectorAll('[data-history-delete]').forEach((btn) => {
+      btn.addEventListener('click', () => deletePlaylist(Number(btn.dataset.historyDelete), btn.dataset.label, btn));
     });
+  }
+
+  async function deletePlaylist(id, label, btn) {
+    if (!window.confirm(`Delete playlist ${label}? Its tracks are removed from Musca, and its copy on YouTube Music is deleted too. This can't be undone.`)) return;
+    if (btn) btn.disabled = true;
+    const { data } = await api('api/playlist.php?action=delete', { method: 'POST', body: { id } });
+    if (!data.ok) {
+      if (btn) btn.disabled = false;
+      showNotice('settings-notice', data.error || 'Could not delete this playlist.');
+      return;
+    }
+    // The playlist view loads the latest playlist next time if this one was showing.
+    if (Number(appState.playlist?.id) === id) appState.playlist = null;
+    const yt = data.youtube || {};
+    showNotice('settings-notice', `Deleted playlist ${label}.`
+      + (yt.deleted ? ' Its YouTube Music copy was deleted too.' : '')
+      + (yt.error ? ` The YouTube Music copy was kept: ${String(yt.error).replace(/^YouTube:\s*/, '')}` : ''));
+    loadHistory();
   }
 
   // --- Settings View ---

@@ -24,6 +24,8 @@ final class App
     public static Crypto $crypto;
     public static SettingsRepo $settings;
     public static Auth $auth;
+    /** Folder holding Musca's own session files, '' when PHP's default is used. */
+    public static string $sessionDir = '';
 
     public static function boot(bool $isWeb = true): void
     {
@@ -36,16 +38,60 @@ final class App
         if ($isWeb && session_status() === PHP_SESSION_NONE) {
             $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
                 || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+            $life = self::sessionLifetime();
             session_name(self::$config['session']['name'] ?? 'musca_sid');
             session_set_cookie_params([
-                'lifetime' => (int)(self::$config['session']['lifetime'] ?? 1209600),
+                'lifetime' => $life,
                 'path' => self::basePath(),
                 'secure' => $isHttps,
                 'httponly' => true,
                 'samesite' => 'Lax',
             ]);
+            // Sessions live in Musca's own private folder, kept as long as the cookie: the host's
+            // shared session folder is often emptied after 24 minutes without a visit.
+            $dir = rtrim((string)(self::$config['data_dir'] ?? ''), '/');
+            if ($dir !== '' && is_dir($dir)) {
+                $dir .= '/sessions';
+                if ((is_dir($dir) || @mkdir($dir, 0700, true)) && is_writable($dir)) {
+                    session_save_path($dir);
+                    @ini_set('session.gc_probability', '1');
+                    @ini_set('session.gc_divisor', '100');
+                    self::$sessionDir = $dir;
+                }
+            }
+            @ini_set('session.gc_maxlifetime', (string)$life);
             session_start();
+
+            if (!empty($_SESSION['user_id'])) {
+                // Sliding expiry: renew the cookie (at most hourly), so the days count from the last visit.
+                if ((int)($_SESSION['cookie_renewed_at'] ?? 0) < time() - 3600) {
+                    $_SESSION['cookie_renewed_at'] = time();
+                    setcookie(session_name(), session_id(), self::cookieOptions(time() + $life));
+                }
+            } else {
+                // Session gone (expired, server cleared): sign back in from the "remember me" cookie.
+                self::$auth->loginFromRememberCookie();
+            }
         }
+    }
+
+    public static function sessionLifetime(): int
+    {
+        return max(3600, (int)(self::$config['session']['lifetime'] ?? 1209600));
+    }
+
+    /** Options for Musca's cookies: this folder only, https-only when served over https, not readable by scripts. */
+    public static function cookieOptions(int $expires): array
+    {
+        $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+            || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+        return [
+            'expires' => $expires,
+            'path' => self::basePath(),
+            'secure' => $isHttps,
+            'httponly' => true,
+            'samesite' => 'Lax',
+        ];
     }
 
     public static function jsonResponse(array $data, int $status = 200): never

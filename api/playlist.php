@@ -36,7 +36,9 @@ if ($action === 'today' && $method === 'GET') {
     $libraryCount = (int)App::$pdo->query('SELECT COUNT(*) FROM library_tracks')->fetchColumn();
     $jellyfinConfigured = (App::$settings->get('jellyfin_url') !== '' && App::$settings->get('jellyfin_api_key') !== '');
     $needsWeeklySync = $jellyfinConfigured && $jellyfin->needsWeeklySync((int)(App::$config['index_refresh_interval'] ?? 604800));
-    $needsDailyGen = ($playlistId === 0 && $todays === null && $libraryCount > 0);
+    // Not when today's playlist was deleted on purpose: that would bring it straight back.
+    $needsDailyGen = ($playlistId === 0 && $todays === null && $libraryCount > 0
+        && App::$settings->get('daily_gen_skip_date') !== $today);
 
     $ytAccount = new \Musca\YouTubeAccount(App::$pdo, App::$settings);
     App::jsonResponse([
@@ -120,7 +122,10 @@ if ($action === 'blacklist' && $method === 'POST') {
     App::requireCsrf();
     $body = App::readJsonBody();
     $scope = ($body['scope'] ?? 'track') === 'artist' ? 'artist' : 'track';
-    $ids = $engine->blacklist((int)($body['id'] ?? 0), $scope);
+    // A playlist track by id, or a song by name (one played from the favourites).
+    $ids = (int)($body['id'] ?? 0) > 0
+        ? $engine->blacklist((int)$body['id'], $scope)
+        : $engine->blacklistByName(trim((string)($body['artist'] ?? '')), trim((string)($body['title'] ?? '')), $scope);
     if ($ids === null) {
         App::jsonResponse(['ok' => false, 'error' => 'Track not found'], 404);
     }
@@ -149,6 +154,48 @@ if ($action === 'blacklist' && $method === 'POST') {
         }
     }
     App::jsonResponse(['ok' => true, 'scope' => $scope, 'ids' => $ids, 'youtube' => $yt]);
+}
+
+// Delete a playlist from the history (admins only), and its copy on YouTube Music.
+if ($action === 'delete' && $method === 'POST') {
+    App::requireAdmin();
+    App::requireCsrf();
+    $body = App::readJsonBody();
+    $id = (int)($body['id'] ?? 0);
+    $st = App::$pdo->prepare('SELECT yt_playlist_id FROM playlists WHERE id = :id');
+    $st->execute([':id' => $id]);
+    $ytId = (string)($st->fetchColumn() ?: '');
+    // YouTube first; the playlist is deleted here even if that fails, and the page says so.
+    $yt = $ytId !== '' ? (new \Musca\YouTubeAccount(App::$pdo, App::$settings))->deleteRemote($ytId) : ['ok' => true, 'deleted' => false];
+    $date = $engine->deletePlaylist($id);
+    if ($date === null) {
+        App::jsonResponse(['ok' => false, 'error' => 'Playlist not found'], 404);
+    }
+    if ($date === gmdate('Y-m-d') && $engine->fetchPlaylistByDate($date) === null) {
+        App::$settings->set('daily_gen_skip_date', $date);
+    }
+    App::jsonResponse(['ok' => true, 'youtube' => [
+        'had_copy' => $ytId !== '',
+        'deleted' => !empty($yt['deleted']),
+        'error' => $yt['ok'] ? null : ($yt['error'] ?? 'YouTube error'),
+    ]]);
+}
+
+// Stop using an artist as a seed for future playlists.
+if ($action === 'seed_exclude' && $method === 'POST') {
+    App::requireCsrf();
+    $body = App::readJsonBody();
+    $key = $engine->excludeSeed((string)($body['name'] ?? ''));
+    if ($key === null) {
+        App::jsonResponse(['ok' => false, 'error' => 'No artist given'], 400);
+    }
+    App::jsonResponse(['ok' => true, 'key' => $key]);
+}
+
+if ($action === 'blacklist_clear' && $method === 'POST') {
+    App::requireCsrf();
+    $removed = $engine->clearBlacklist();
+    App::jsonResponse(['ok' => true, 'removed' => $removed, 'items' => []]);
 }
 
 if ($action === 'blacklist_list' && $method === 'GET') {

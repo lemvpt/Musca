@@ -64,17 +64,28 @@ final class RecommendationEngine
         );
         $tStmt->execute([':pid' => (int)$playlist['id']]);
         $playlist['tracks'] = $tStmt->fetchAll();
-        $playlist['seeds'] = json_decode((string)($playlist['seeds_json'] ?? '[]'), true) ?: [];
-        $playlist['history_index'] = (int)$this->pdo->query(
-            'SELECT COUNT(*) FROM playlists WHERE id <= ' . (int)$playlist['id']
-        )->fetchColumn();
+        // Seeds saved with the playlist, plus any that only show on its songs (older top-ups didn't save theirs).
+        $seeds = json_decode((string)($playlist['seeds_json'] ?? '[]'), true) ?: [];
+        $seen = [];
+        foreach ($seeds as $sd) {
+            $seen[App::normalizeText((string)$sd)] = true;
+        }
+        foreach ($playlist['tracks'] as $t) {
+            $sd = trim((string)($t['seed_artist'] ?? ''));
+            if ($sd !== '' && !isset($seen[App::normalizeText($sd)])) {
+                $seen[App::normalizeText($sd)] = true;
+                $seeds[] = $sd;
+            }
+        }
+        $playlist['seeds'] = $seeds;
+        $playlist['history_index'] = (int)($playlist['number'] ?? 0);
         return $playlist;
     }
 
-    /** Every generated playlist, newest first, with its chronological index (1 = oldest). */
+    /** Every generated playlist, newest first, with the number it was given when generated. */
     public function listPlaylists(int $limit = 0): array
     {
-        $sql = 'SELECT p.id, p.playlist_date, p.title, p.engine_used, p.created_at,
+        $sql = 'SELECT p.id, p.number AS history_index, p.playlist_date, p.title, p.engine_used, p.created_at,
                        (SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlist_id = p.id AND pt.play_state = \'ok\') AS track_count
                 FROM playlists p
                 ORDER BY p.id DESC';
@@ -82,9 +93,8 @@ final class RecommendationEngine
             $sql .= ' LIMIT ' . (int)$limit;
         }
         $rows = $this->pdo->query($sql)->fetchAll();
-        $total = (int)$this->pdo->query('SELECT COUNT(*) FROM playlists')->fetchColumn();
-        foreach ($rows as $i => &$r) {
-            $r['history_index'] = $total - $i;
+        foreach ($rows as &$r) {
+            $r['history_index'] = (int)$r['history_index'];
         }
         unset($r);
         return $rows;
@@ -134,6 +144,47 @@ final class RecommendationEngine
         return $st->fetch() ?: null;
     }
 
+    /**
+     * Number for a new playlist: one more than every playlist ever created, deleted ones included,
+     * so numbers only go up and are never reused. The count is kept in 'playlists_created'; the
+     * highest playlist id and number also count, which covers playlists deleted before it existed.
+     */
+    private function nextPlaylistNumber(): int
+    {
+        $created = max(
+            (int)$this->settings->get('playlists_created', '0'),
+            (int)$this->settings->get('playlist_number_last', '0'),
+            (int)$this->pdo->query('SELECT COALESCE(MAX(number), 0) FROM playlists')->fetchColumn(),
+            (int)$this->pdo->query('SELECT COALESCE(MAX(id), 0) FROM playlists')->fetchColumn()
+        );
+        $this->settings->set('playlists_created', (string)($created + 1));
+        return $created + 1;
+    }
+
+    /**
+     * Delete a playlist and its tracks. Returns the deleted playlist's date, or null if not found.
+     * Other playlists keep their numbers; the deleted number is never given out again (see nextPlaylistNumber).
+     */
+    public function deletePlaylist(int $id): ?string
+    {
+        $st = $this->pdo->prepare('SELECT playlist_date FROM playlists WHERE id = :id');
+        $st->execute([':id' => $id]);
+        $date = $st->fetchColumn();
+        if ($date === false) {
+            return null;
+        }
+        $this->pdo->beginTransaction();
+        try {
+            $this->pdo->prepare('DELETE FROM playlist_tracks WHERE playlist_id = :id')->execute([':id' => $id]);
+            $this->pdo->prepare('DELETE FROM playlists WHERE id = :id')->execute([':id' => $id]);
+            $this->pdo->commit();
+        } catch (\Throwable $e) {
+            $this->pdo->rollBack();
+            throw $e;
+        }
+        return (string)$date;
+    }
+
     public static function trackKey(string $artist, string $title): string
     {
         return App::normalizeText($artist) . '::' . App::normalizeText($title);
@@ -171,8 +222,15 @@ final class RecommendationEngine
         if (!$row) {
             return null;
         }
-        $artist = (string)$row['artist_name'];
-        $title = (string)$row['title'];
+        return $this->blacklistByName((string)$row['artist_name'], (string)$row['title'], $scope);
+    }
+
+    /** Same as blacklist(), for a song known by name only (e.g. played from the favourites). */
+    public function blacklistByName(string $artist, string $title, string $scope): ?array
+    {
+        if (App::normalizeText($artist) === '' || ($scope !== 'artist' && App::normalizeText($title) === '')) {
+            return null;
+        }
         $normArtist = App::normalizeText($artist);
         $isArtist = $scope === 'artist' && $normArtist !== '';
         $key = $isArtist ? 'artist:' . $normArtist : 'track:' . self::trackKey($artist, $title);
@@ -243,11 +301,45 @@ final class RecommendationEngine
             $k = (string)$r['item_key'];
             if ($r['kind'] === 'artist') {
                 $artists[substr($k, strlen('artist:'))] = true;
-            } else {
+            } elseif ($r['kind'] === 'track') {
                 $tracks[substr($k, strlen('track:'))] = true;
             }
         }
         return [$tracks, $artists];
+    }
+
+    /** Stop using an artist as a seed for future playlists. Returns the blacklist key, or null. */
+    public function excludeSeed(string $name): ?string
+    {
+        $name = trim($name);
+        $norm = App::normalizeText($name);
+        if ($norm === '') {
+            return null;
+        }
+        $key = mb_substr('seed:' . $norm, 0, 250);
+        $this->pdo->prepare('DELETE FROM blacklist WHERE item_key = :k')->execute([':k' => $key]);
+        $this->pdo->prepare(
+            'INSERT INTO blacklist (item_key, kind, artist_name, title, created_at) VALUES (:k, :kind, :a, NULL, :c)'
+        )->execute([':k' => $key, ':kind' => 'seed', ':a' => mb_substr($name, 0, 250), ':c' => gmdate('c')]);
+        return $key;
+    }
+
+    /** Remove every blacklist entry; all disabled playlist tracks become playable again. */
+    public function clearBlacklist(): int
+    {
+        $n = (int)$this->pdo->exec('DELETE FROM blacklist');
+        $this->pdo->exec("UPDATE playlist_tracks SET play_state = 'ok' WHERE play_state = 'blocked'");
+        return $n;
+    }
+
+    /** @return array<string,bool> normalised names of artists excluded as seeds */
+    private function loadSeedBans(): array
+    {
+        $set = [];
+        foreach ($this->pdo->query("SELECT item_key FROM blacklist WHERE kind = 'seed'")->fetchAll() as $r) {
+            $set[substr((string)$r['item_key'], strlen('seed:'))] = true;
+        }
+        return $set;
     }
 
     private function loadUnplayableSet(): array
@@ -311,10 +403,12 @@ final class RecommendationEngine
                 }
             }
 
+            $number = $this->nextPlaylistNumber();
             $this->pdo->prepare(
-                'INSERT INTO playlists (playlist_date, title, engine_used, seeds_json, notes, created_at)
-                 VALUES (:d, :t, :e, :s, :n, :c)'
+                'INSERT INTO playlists (playlist_date, title, engine_used, seeds_json, notes, created_at, number)
+                 VALUES (:d, :t, :e, :s, :n, :c, :num)'
             )->execute([
+                ':num' => $number,
                 ':d' => $date,
                 ':t' => 'Daily Discovery — ' . $date,
                 ':e' => mb_substr($engineLabel, 0, 64),
@@ -366,12 +460,39 @@ final class RecommendationEngine
         }
 
         $this->insertTracks($playlistId, $res['selected'], $maxPos + 1, gmdate('c'));
+        $this->addSeeds($playlistId, $res['seeds'] ?? []);
         $count = $live + count($res['selected']);
         $notes = $count < $limit ? ('Only ' . $count . ' of ' . $limit . ' playable tracks found') : null;
         $this->pdo->prepare('UPDATE playlists SET notes = :n WHERE id = :id')->execute([':n' => $notes, ':id' => $playlistId]);
 
         $playlist = $this->fetchPlaylistById($playlistId);
         return array_merge(['ok' => true, 'added' => count($res['selected']), 'target_count' => $limit, 'out_of_time' => $res['out_of_time'] ?? false], $playlist ?? []);
+    }
+
+    /** Add the seed artists a top-up used to the playlist's saved seeds (no duplicates). */
+    private function addSeeds(int $playlistId, array $newSeeds): void
+    {
+        if (!$newSeeds) {
+            return;
+        }
+        $st = $this->pdo->prepare('SELECT seeds_json FROM playlists WHERE id = :id');
+        $st->execute([':id' => $playlistId]);
+        $seeds = json_decode((string)$st->fetchColumn(), true) ?: [];
+        $seen = [];
+        foreach ($seeds as $sd) {
+            $seen[App::normalizeText((string)$sd)] = true;
+        }
+        foreach ($newSeeds as $sd) {
+            $k = App::normalizeText((string)$sd);
+            if ($k !== '' && !isset($seen[$k])) {
+                $seen[$k] = true;
+                $seeds[] = (string)$sd;
+            }
+        }
+        $this->pdo->prepare('UPDATE playlists SET seeds_json = :s WHERE id = :id')->execute([
+            ':s' => json_encode($seeds, JSON_UNESCAPED_UNICODE),
+            ':id' => $playlistId,
+        ]);
     }
 
     /**
@@ -478,6 +599,8 @@ final class RecommendationEngine
         $knownTracks = $this->loadKnownTracksSet();
         $unplayable = $this->loadUnplayableSet();
         [$bannedTracks, $bannedArtists] = $this->loadBlacklist();
+        // Songs already in any playlist (by name, ignoring version tags, and by video) are never repeated.
+        [$usedSongs, $usedVideos] = $this->loadUsedSongs();
 
         $engines = [];
         $lastfmKey = $this->settings->get('lastfm_api_key');
@@ -500,8 +623,8 @@ final class RecommendationEngine
         $timeLeft = static fn(): bool => (time() - $startedAt) < $timeBudget;
 
         $fill = function (array $candidates, bool $strict) use (
-            &$selected, &$attempted, &$artistCounts, &$skipped, &$serviceErrors, $need, $excludeKnownArtists,
-            $knownArtists, $knownTracks, $unplayable, $bannedTracks, $bannedArtists, $timeLeft
+            &$selected, &$attempted, &$artistCounts, &$skipped, &$serviceErrors, &$usedVideos, $need, $excludeKnownArtists,
+            $knownArtists, $knownTracks, $unplayable, $bannedTracks, $bannedArtists, $usedSongs, $timeLeft
         ): void {
             foreach ($candidates as $cand) {
                 if (count($selected) >= $need || !$timeLeft() || $serviceErrors >= 5) {
@@ -514,7 +637,8 @@ final class RecommendationEngine
                 }
                 $trackKey = $normArtist . '::' . $normTitle;
                 if (isset($attempted[$trackKey]) || isset($knownTracks[$trackKey]) || isset($unplayable[$trackKey])
-                    || isset($bannedTracks[$trackKey]) || isset($bannedArtists[$normArtist])) {
+                    || isset($bannedTracks[$trackKey]) || isset($bannedArtists[$normArtist])
+                    || isset($usedSongs[self::songKey((string)$cand['artist_name'], (string)$cand['title'])])) {
                     continue;
                 }
                 if ($strict && $excludeKnownArtists && isset($knownArtists[$normArtist])) {
@@ -542,6 +666,13 @@ final class RecommendationEngine
                     continue;
                 }
                 $serviceErrors = 0;
+                $videoId = (string)($resolved['source_id'] ?? '');
+                if ($videoId !== '' && isset($usedVideos[$videoId])) {
+                    continue;  // same recording as a song in an earlier playlist
+                }
+                if ($videoId !== '') {
+                    $usedVideos[$videoId] = true;
+                }
 
                 $cand['is_new_artist'] = isset($knownArtists[$normArtist]) ? 0 : 1;
                 $cand['source_type'] = $resolved['source_type'];
@@ -837,6 +968,8 @@ final class RecommendationEngine
     {
         // Last.fm bias: 50% or 100% of seeds come from the user's most played
         // artists (weighted by play count); the rest from the Jellyfin index.
+        // Artists excluded as seeds: their normalised names join the exclude list.
+        $exclude += $this->loadSeedBans();
         $lastfm = new LastFm($this->pdo, $this->settings);
         $bias = $lastfm->bias();
         $fromLastFm = [];
@@ -866,13 +999,43 @@ final class RecommendationEngine
         )->fetchAll();
 
         if ($exclude) {
-            $rows = array_values(array_filter($rows, static fn(array $r): bool => !isset($exclude[(string)$r['name']])));
+            $rows = array_values(array_filter($rows, static fn(array $r): bool =>
+                !isset($exclude[(string)$r['name']]) && !isset($exclude[(string)$r['normalized_name']])));
         }
         if (!$rows) {
             return [];
         }
         shuffle($rows);
         return array_slice($rows, 0, $count);
+    }
+
+    /**
+     * Same song for repeat checks: artist plus title without version tags such as
+     * "(Remastered 2011)", "[Live]" or "- Radio Edit".
+     */
+    public static function songKey(string $artist, string $title): string
+    {
+        $base = preg_replace('/\s*[\(\[][^\)\]]*[\)\]]/u', '', $title) ?? $title;
+        $base = preg_replace('/\s+[-–—]\s+.*$/u', '', $base) ?? $base;
+        $base = App::normalizeText($base);
+        if ($base === '') {
+            $base = App::normalizeText($title);
+        }
+        return App::normalizeText($artist) . '::' . $base;
+    }
+
+    /** @return array{0: array<string,bool>, 1: array<string,bool>} song keys and video ids used in any playlist */
+    private function loadUsedSongs(): array
+    {
+        $songs = [];
+        $videos = [];
+        foreach ($this->pdo->query('SELECT artist_name, title, source_id FROM playlist_tracks') as $r) {
+            $songs[self::songKey((string)$r['artist_name'], (string)$r['title'])] = true;
+            if ((string)($r['source_id'] ?? '') !== '') {
+                $videos[(string)$r['source_id']] = true;
+            }
+        }
+        return [$songs, $videos];
     }
 
     private function loadKnownArtistsSet(): array

@@ -38,7 +38,10 @@ $basePath = App::basePath();
     <header id="topbar" class="topbar hidden">
       <div class="topbar-inner">
         <a href="#playlist" class="brand brand-link" id="brand-home" aria-label="MUSCA — go to playlist"><img src="assets/img/logo-mark.svg" alt="" class="brand-mark" width="11" height="24"><span>MUSCA</span></a>
-        <button type="button" class="nav-link nav-icon" id="nav-settings" data-route="settings" aria-label="Settings" title="Settings"><svg class="nav-ico-home hidden" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h5v-6h4v6h5V9.5"/></svg><svg class="nav-ico-settings" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+        <div class="topbar-nav">
+        <button type="button" class="nav-link nav-icon nav-fav" id="nav-favs" data-route="favourites" aria-label="Favourites" title="Favourites"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20.3s-7.6-4.6-8.9-9.6C2.3 7.4 4.4 4.3 7.6 4.3c1.9 0 3.4 1.1 4.4 2.7 1-1.6 2.5-2.7 4.4-2.7 3.2 0 5.3 3.1 4.5 6.4-1.3 5-8.9 9.6-8.9 9.6z"/></svg></button>
+        <button type="button" class="nav-link nav-icon" id="nav-settings" data-route="settings" aria-label="Settings" title="Settings"><svg class="nav-ico-home hidden" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21V10.5L12 2.5l8 8V21z"/><path d="M7.5 17.25h9"/></svg><svg class="nav-ico-settings" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+        </div>
       </div>
     </header>
 
@@ -72,7 +75,7 @@ $basePath = App::basePath();
         <div class="section-head playlist-head">
           <div>
             <h1 id="pl-title">Daily Discovery</h1>
-            <p id="pl-last-gen" class="muted mono-sm"></p>
+            <p class="pl-sub muted mono-sm"><span id="pl-runtime" class="hidden"></span><span id="pl-last-gen"></span></p>
           </div>
           <div class="playlist-actions">
             <div class="actions-row">
@@ -108,6 +111,52 @@ $basePath = App::basePath();
         <div id="pl-meta" class="playlist-footer muted mono-sm"></div>
         <div class="playlist-yt">
           <button type="button" id="pl-ytsend" class="btn btn-ghost btn-sm hidden" title="Copy this playlist to the connected YouTube account">Send to YouTube</button>
+        </div>
+      </section>
+
+      <!-- FAVOURITES VIEW: same rows as a playlist, with play / shuffle, sorting and pages -->
+      <section id="view-favourites" class="view hidden">
+        <div class="section-head playlist-head">
+          <div>
+            <h1>Favourites</h1>
+            <p id="fav-sub" class="pl-sub muted mono-sm"></p>
+          </div>
+        <div class="playlist-actions fav-toolbar">
+          <div class="actions-row">
+            <button type="button" id="fav-play" class="btn btn-primary btn-sm" disabled>
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M6 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 6 4.5z"/></svg>
+              Play
+            </button>
+            <button type="button" id="fav-shuffle" class="btn btn-sm" disabled>
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>
+              Shuffle
+            </button>
+          </div>
+          <div class="fav-tools">
+            <select id="fav-sort" class="select-sm" aria-label="Sort favourites">
+              <option value="added_desc">Recently added</option>
+              <option value="added_asc">Oldest added</option>
+              <option value="artist">Artist A–Z</option>
+              <option value="title">Title A–Z</option>
+              <option value="year_desc">Newest release</option>
+            </select>
+            <select id="fav-per-page" class="select-sm" aria-label="Songs per page">
+              <option value="all">All</option>
+              <option value="50">50 per page</option>
+              <option value="100">100 per page</option>
+            </select>
+          </div>
+        </div>
+        </div>
+        <div id="fav-note" class="notice-line hidden"></div>
+        <div id="fav-empty" class="empty-state hidden">
+          <p class="muted">No favourites yet. Use the heart in the player, or the ••• menu on a song, to add one.</p>
+        </div>
+        <div id="fav-list" class="track-table" role="list"></div>
+        <div id="fav-pager" class="fav-pager hidden">
+          <button type="button" id="fav-prev" class="btn btn-ghost btn-sm">Previous</button>
+          <span id="fav-page" class="mono-sm muted"></span>
+          <button type="button" id="fav-next" class="btn btn-ghost btn-sm">Next</button>
         </div>
       </section>
 
@@ -160,6 +209,7 @@ $basePath = App::basePath();
           <div class="subtabs history-subtabs">
             <div class="tabs" role="tablist" aria-label="History">
               <button type="button" class="tab active" role="tab" aria-selected="true" data-history-tab="playlists">Playlists</button>
+              <button type="button" class="tab" role="tab" aria-selected="false" data-history-tab="favourites">Favourites</button>
               <button type="button" class="tab" role="tab" aria-selected="false" data-history-tab="blacklist">Blacklist</button>
             </div>
           </div>
@@ -175,11 +225,31 @@ $basePath = App::basePath();
             <div id="history-list" class="track-table"></div>
           </div>
 
+          <div data-history-panel="favourites" class="hidden">
+            <div class="group-head">
+              <div>
+                <h2>Favourites</h2>
+                <p id="favs-history-meta" class="help-text mono-sm">Songs you mark with the heart, newest first.</p>
+              </div>
+              <a id="favs-export" class="btn btn-sm" href="api/favourites.php?action=csv" download>Export CSV</a>
+            </div>
+            <div id="favs-history-list" class="track-table"></div>
+          </div>
+
           <div data-history-panel="blacklist" class="hidden">
             <div class="group-head">
               <div>
                 <h2>Blacklist</h2>
-                <p id="blacklist-meta" class="help-text mono-sm">Disabled tracks and banned artists are never suggested again.</p>
+                <p id="blacklist-meta" class="help-text mono-sm">Disabled tracks and banned artists are never suggested again; excluded seeds are never used to find new ones.</p>
+              </div>
+              <div class="blacklist-tools">
+                <select id="blacklist-filter" class="select-sm hidden" aria-label="Show">
+                  <option value="all">All</option>
+                  <option value="seed">Seed</option>
+                  <option value="artist">Recommendation</option>
+                  <option value="track">Track</option>
+                </select>
+                <button type="button" id="blacklist-clear" class="btn btn-sm hidden">Unban all</button>
               </div>
             </div>
             <div id="blacklist-list" class="track-table"></div>
@@ -566,6 +636,7 @@ $basePath = App::basePath();
           </button>
         </div>
         <div class="player-right">
+          <button type="button" id="p-fav" class="btn btn-ghost btn-icon fav-btn" title="Add to favourites" aria-label="Add to favourites" aria-pressed="false" disabled><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20.3s-7.6-4.6-8.9-9.6C2.3 7.4 4.4 4.3 7.6 4.3c1.9 0 3.4 1.1 4.4 2.7 1-1.6 2.5-2.7 4.4-2.7 3.2 0 5.3 3.1 4.5 6.4-1.3 5-8.9 9.6-8.9 9.6z"/></svg></button>
           <button type="button" id="p-lidarr" class="btn btn-ghost btn-icon lidarr-btn admin-only hidden" title="Add artist to Lidarr" aria-label="Add artist to Lidarr" disabled><svg class="ico-add" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/></svg><svg class="ico-done" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 12.2l2.4 2.4 4.6-4.8"/></svg></button>
           <button type="button" id="p-ban" class="btn btn-ghost btn-icon ban-btn" title="Blacklist" aria-label="Blacklist this track" aria-haspopup="dialog" disabled><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/></svg></button>
           <span id="p-time" class="mono-xs muted">0:00 / 0:00</span>
@@ -619,6 +690,7 @@ $basePath = App::basePath();
         </button>
       </div>
       <div class="np-actions">
+        <button type="button" id="np-fav" class="np-ban fav-btn" aria-label="Add to favourites" aria-pressed="false" disabled><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20.3s-7.6-4.6-8.9-9.6C2.3 7.4 4.4 4.3 7.6 4.3c1.9 0 3.4 1.1 4.4 2.7 1-1.6 2.5-2.7 4.4-2.7 3.2 0 5.3 3.1 4.5 6.4-1.3 5-8.9 9.6-8.9 9.6z"/></svg></button>
         <button type="button" id="np-lidarr" class="np-ban lidarr-btn admin-only hidden" aria-label="Add artist to Lidarr" disabled><svg class="ico-add" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/></svg><svg class="ico-done" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 12.2l2.4 2.4 4.6-4.8"/></svg></button>
         <button type="button" id="np-ban" class="np-ban ban-btn" aria-label="Blacklist this track" aria-haspopup="dialog" disabled><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/></svg></button>
       </div>
@@ -634,6 +706,25 @@ $basePath = App::basePath();
     <div class="ban-pop-actions">
       <button type="button" class="btn btn-sm" data-ban-scope="track">Disable track</button>
       <button type="button" class="btn btn-sm btn-danger" data-ban-scope="artist">Ban artist</button>
+    </div>
+  </div>
+
+  <!-- ••• menu of a song row -->
+  <div id="row-menu" class="row-menu hidden" role="menu" aria-label="Song options">
+    <a role="menuitem" data-menu="youtube" target="_blank" rel="noopener">YouTube</a>
+    <a role="menuitem" data-menu="bandcamp" target="_blank" rel="noopener">Bandcamp</a>
+    <button type="button" role="menuitem" data-menu="fav">Add favourite</button>
+    <button type="button" role="menuitem" data-menu="ban" class="row-menu-danger">Ban artist</button>
+  </div>
+
+  <!-- Seed choice, placed next to the seed name that opened it -->
+  <div id="seed-pop" class="ban-pop seed-pop hidden" role="dialog" aria-label="Seed artist">
+    <div class="ban-pop-head">
+      <div id="seed-pop-title" class="ban-pop-title"></div>
+      <div id="seed-pop-sub" class="seed-pop-sub muted"></div>
+    </div>
+    <div class="seed-pop-actions">
+      <button type="button" class="btn btn-sm" data-seed-action></button>
     </div>
   </div>
 

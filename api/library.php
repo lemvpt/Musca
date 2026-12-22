@@ -183,8 +183,8 @@ if ($action === 'history_csv' && $method === 'GET') {
          ORDER BY p.id ASC, t.position ASC"
     );
     $numbers = [];
-    foreach (App::$pdo->query('SELECT id FROM playlists ORDER BY id ASC')->fetchAll(\PDO::FETCH_COLUMN) as $i => $id) {
-        $numbers[(int)$id] = $i + 1;
+    foreach (App::$pdo->query('SELECT id, number FROM playlists')->fetchAll() as $p) {
+        $numbers[(int)$p['id']] = (int)$p['number'];
     }
     header('Content-Type: text/csv; charset=utf-8');
     header('Content-Disposition: attachment; filename="musca-playlists-' . gmdate('Y-m-d') . '.csv"');

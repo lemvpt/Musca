@@ -273,11 +273,10 @@ final class YouTubeAccount
         if (!$this->isConnected()) {
             return ['ok' => false, 'error' => 'Connect a YouTube account first.'];
         }
-        $rows = $this->pdo->query('SELECT id, title, yt_playlist_id FROM playlists WHERE yt_playlist_id IS NOT NULL AND yt_playlist_id <> \'\' ORDER BY id')->fetchAll();
+        $rows = $this->pdo->query('SELECT id, number AS history_index, title, yt_playlist_id FROM playlists WHERE yt_playlist_id IS NOT NULL AND yt_playlist_id <> \'\' ORDER BY id')->fetchAll();
         $renamed = 0;
         $missing = 0;
         foreach ($rows as $r) {
-            $r['history_index'] = (int)$this->pdo->query('SELECT COUNT(*) FROM playlists WHERE id <= ' . (int)$r['id'])->fetchColumn();
             $res = $this->call('PUT', '/playlists?part=snippet', [
                 'id' => (string)$r['yt_playlist_id'],
                 'snippet' => self::titleFor($r),
@@ -291,6 +290,25 @@ final class YouTubeAccount
             }
         }
         return ['ok' => true, 'renamed' => $renamed, 'missing' => $missing];
+    }
+
+    /** Deletes a playlist's copy on YouTube. One already gone there counts as deleted. */
+    public function deleteRemote(string $ytId): array
+    {
+        if ($ytId === '') {
+            return ['ok' => true, 'deleted' => false];
+        }
+        if (!$this->isConnected()) {
+            return ['ok' => false, 'error' => 'YouTube is not connected, so its copy was kept.'];
+        }
+        $res = $this->call('DELETE', '/playlists?id=' . rawurlencode($ytId));
+        if ($res['ok']) {
+            return ['ok' => true, 'deleted' => true];
+        }
+        if (($res['status'] ?? 0) === 404) {
+            return ['ok' => true, 'deleted' => false];
+        }
+        return $res;
     }
 
     /** Reasons that mean "this one video can't go in a playlist", not a problem with the playlist. */

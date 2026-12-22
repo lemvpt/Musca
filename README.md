@@ -50,20 +50,36 @@ More screenshots are in the [`screenshots/`](screenshots/) folder.
 - **Several recommendation sources:** Last.fm similar artists (with a free API key), Deezer related artists and ListenBrainz / MusicBrainz (no key needed). **Auto** tries them in that order.
 - **Last.fm bias (optional):** reads a Last.fm profile's most played artists and uses them to choose which artists seed the recommendations, from 0% to 100%.
 - **Playback check:** a new song only joins the playlist after your browser has played a short test of it. Songs that can't be played are replaced automatically.
+- **No repeats:** a song that was in any earlier playlist is never picked again, even as a remaster, live take or other version.
+- **Studio versions first:** live recordings are only used when no studio version is found.
+- **Seeds you can steer:** the seed artists are listed under each playlist. Click one to stop using it as a seed.
 - **Works on cheap hosting:** generation runs in steps of about 60 seconds, so it stays under proxy time limits (for example Cloudflare's 100 seconds).
+
+### Playlist screen
+- Each song shows its artist, album and year (artist and year on phones), and its length. The total running time is shown under the title.
+- The ••• menu on a song opens the artist on **YouTube** or **Bandcamp**, adds the song to your **favourites**, or **bans the artist**.
+- The playlist menu lists the 10 newest playlists, with a link to the full archive.
+- Each playlist keeps the number it was given when it was made (#01, #02 …). Numbers only go up and are never reused, even after a playlist is deleted.
 
 ### Player
 - Plays through the YouTube embed (YouTube Music "Topic" tracks first), with a Spotify embed as a last resort. No YouTube or Spotify account is needed to listen.
 - Desktop player bar with a seek bar you can drag, volume, and album art that enlarges on hover.
-- Full-screen **Now Playing** screen on phones: swipe down to close, drag to seek.
+- Full-screen **Now Playing** screen on phones: swipe down to close, drag to seek. Large cover and buttons.
+- Switching playlists while one plays never interrupts it: the player keeps playing its own list.
 - **Keyboard (desktop):** <kbd>Space</kbd> plays and pauses, <kbd>←</kbd> / <kbd>→</kbd> go to the previous and next track.
 - **System media controls:** the browser and the operating system show the track, artist and cover. Media keys and lock-screen controls work.
 - The playing row shows a play / pause button in place of its track number.
 - Songs that stop working are shown greyed out and skipped instead of being deleted.
 
+### Favourites
+- The heart in the player (and on the Now Playing screen) saves the playing song; the ••• menu on a song does the same. Each user has their own favourites.
+- The heart in the header opens the **Favourites** list: **Play** or **Shuffle**, sort by date added, artist, title or release year, and show all songs or 50 / 100 per page.
+- Favourites stay when the playlist they came from is deleted.
+- **Settings › History › Favourites** lists them, with **Export CSV**.
+
 ### Blacklist
 - The ban button in the player offers **Disable track** or **Ban artist**. Blacklisted songs are greyed out, skipped, and never suggested again.
-- **Settings › History › Blacklist** lists every entry, with buttons to enable or unban.
+- **Settings › History › Blacklist** lists banned artists (**Recommendation**), excluded seeds (**Seed**) and disabled tracks. Filter by kind, unban one entry, or **Unban all**.
 
 ### Lidarr (optional)
 - Connects to a self-hosted [Lidarr](https://lidarr.audio/). The **add** button in the player sends the playing artist to Lidarr, monitored, so their albums can be fetched.
@@ -73,16 +89,18 @@ More screenshots are in the [`screenshots/`](screenshots/) folder.
 - Copies each new playlist into a connected YouTube account, as a private (or unlisted) playlist, so it can be played in the **YouTube Music app**. With YouTube Premium that includes background play and playback with the phone locked.
 - With sending on, every playlist generated from then on is sent automatically as soon as it's ready, **once**: a playlist already sent is never sent again, even with several tabs or users open.
 - A **YouTube Music** button on the playlist opens it there. Playlists made before sending was turned on get a **Send to YouTube** button under the playlist.
-- Tracks you blacklist later are removed from the YouTube copy.
+- Copies are named **Musca #07** after the playlist's number.
+- Tracks you blacklist later are removed from the YouTube copy. Deleting a playlist in Musca deletes its YouTube copy too.
 - Turned on or off in **Settings › Services › Youtube** ("Send New Playlists").
 
 ### Library and history
 - **Jellyfin index:** a weekly scan of your Jellyfin music library (artists, tracks, genres), refreshed automatically when you visit after 7 days. Browse it in **Settings › Library**, sorted by tracks or by Last.fm plays.
-- **Playlist history:** every generated playlist, ready to replay, plus **Export CSV** of all playlists.
+- **Playlist history:** every generated playlist, plus **Export CSV** of all playlists. Admins can delete a playlist (trash button); the others keep their numbers.
 
 ### Administration
 - Several user accounts with an admin role. There is no public sign-up: the admin adds users.
-- **Diagnostics** checks the server, Jellyfin, YouTube, Last.fm, the recommendation services and playback in your browser.
+- **Staying signed in:** a session lasts 14 days from the last visit and is kept in Musca's private data folder. A "remember me" token signs the browser back in for up to 60 days. Both can be changed in `config/config.php` (`session.lifetime`, `session.remember_lifetime`).
+- **Diagnostics** checks the server, Jellyfin, YouTube, Last.fm, the recommendation services, playback in your browser, and how long sign-ins last.
 - **Logs** of library syncs and of errors reaching outside services (Jellyfin, YouTube, Last.fm, the recommendation engines, Lidarr, Google sign-in), with repeats counted on one line. Clear them all, or only entries older than a day.
 - Installable as a web app (manifest and icons), with a mobile-friendly layout.
 
@@ -177,7 +195,8 @@ Musca has **not** had a security review. It was written with an AI agent, so rea
   - Every signed-in Musca user can send playlists to the connected account.
   - YouTube's free API allowance is 10,000 units a day. Adding one song costs 50, so a 40-song playlist uses about 2,050.
 - **Admins choose where the server connects.** The Jellyfin, Lidarr and bridge URLs are fetched by the server itself, so an admin can make it contact any address, including ones on your internal network. Only give the admin role to people you trust.
-- **Shared data between users:** the blacklist, playlists and history are shared by every account. Any user can blacklist a track or ban an artist for everyone.
+- **Shared data between users:** the blacklist, excluded seeds, playlists and history are shared by every account. Any user can blacklist a track, ban an artist or exclude a seed for everyone. Favourites are per user.
+- **Staying signed in:** anyone who gets hold of a browser's Musca cookies is signed in as that user for up to 60 days. Signing out ends it for that browser; disabling or deleting a user ends it everywhere.
 - **Third parties see what you look up.** Artist and track names are sent to Deezer, ListenBrainz, MusicBrainz, Last.fm, YouTube, song.link (Odesli) and Spotify oEmbed, together with your server's IP address. Playback loads YouTube's and Spotify's embedded players in your browser, along with their cookies and tracking.
 - **Sign-in limit per IP address:** 5 failed sign-ins lock that IP address out for 5 minutes. Behind a proxy or CDN, check that PHP sees the visitors' real addresses. Otherwise everyone shares the limit.
 - **Exports and diagnostics reveal details.** The CSV export contains your listening history. The Diagnostics page shows server details. Both are only for signed-in users and admins: don't publish their output.
@@ -186,7 +205,7 @@ Musca has **not** had a security review. It was written with an AI agent, so rea
 ## Project layout
 
 ```
-api/            JSON endpoints (auth, playlist, library, settings, diagnostics, lidarr, youtube)
+api/            JSON endpoints (auth, playlist, favourites, library, settings, diagnostics, lidarr, youtube)
 app/            PHP classes: recommendation engine, source resolver, Jellyfin / Last.fm / Lidarr / YouTube clients, schema, crypto
 assets/         CSS, JavaScript (app.js, player.js) and icons
 config/         config.php: data folder, database, session and key settings

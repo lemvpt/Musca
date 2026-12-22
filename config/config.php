@@ -30,7 +30,9 @@ return [
     ],
     'session' => [
         'name' => 'musca_sid',
-        'lifetime' => 86400 * 14, // 14 days
+        'lifetime' => 86400 * 14, // 14 days since the last visit
+        // "Remember me" token: signs the browser back in when its session is gone.
+        'remember_lifetime' => 86400 * 60, // 60 days since it was last used
     ],
     // Optional: set a fixed 64-hex-char encryption key via env, otherwise auto-generated in data/.app_key
     'app_key' => getenv('MUSCA_APP_KEY') ?: '',
