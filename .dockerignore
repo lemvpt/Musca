@@ -1,0 +1,11 @@
+# Never bake private data or local files into the image
+data
+data-*
+**/.app_key
+*.sqlite
+*.sqlite-*
+.env
+.DS_Store
+**/.DS_Store
+.git
+screenshots

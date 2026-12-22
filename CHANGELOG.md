@@ -1,0 +1,33 @@
+# Changelog
+
+## 2026-12-22
+
+### New
+- **Docker:** image `ghcr.io/lemvpt/musca` (amd64 and arm64) and a `compose.yaml`, with data kept in a volume.
+- **Favourites:**
+  - a heart in the player and on the Now Playing screen;
+  - a Favourites page with Play, Shuffle, sorting and 50/100 per page;
+  - a Favourites tab in Settings › History, with CSV export.
+- **Song menu (•••):** artist on YouTube or Bandcamp, add or remove favourite, ban artist.
+- **YouTube Music:** playlists are sent to a connected YouTube account automatically, named "Musca #NN". Banned songs are removed there, and deleting a playlist deletes its copy.
+- **Song details:** album, year and length on each song, with the total running time under the title.
+- **Seeds:** click a seed to stop using that artist as a seed.
+- **Blacklist:** entries are labelled Recommendation, Seed or Track, with a filter and "Unban all".
+- **Playlist history:** admins can delete playlists. Playlist numbers are permanent and never reused.
+- **Discovery:** no song is repeated across playlists, and studio versions are preferred over live ones.
+- **Playlist menu:** the 10 newest playlists, plus a link to the archive.
+- **Sign-in:** sessions last 14 days, with "remember me" for 60 days. Diagnostics shows both.
+- **Logs:** errors from outside services, with buttons to clear them.
+- **Design:** bigger cover and buttons on the phone Now Playing screen, and a new home icon.
+
+### Fixed
+- Playlists sent to YouTube arrived empty.
+- Recent playlists had no song lengths.
+- Switching playlists stopped the player from following what was playing.
+- Switching playlists was slow.
+- Sessions ended after about 24 minutes of inactivity.
+- The seeds list left out seeds added during top-ups.
+
+## 2026-12-05
+
+- First release.

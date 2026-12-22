@@ -1,0 +1,18 @@
+# Apache security configuration for Musca (works in root or any subfolder)
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    # Block direct HTTP access to internal directories
+    RewriteRule ^app/ - [F,L]
+    RewriteRule ^config/ - [F,L]
+    RewriteRule ^data/ - [F,L]
+    RewriteRule ^README\.md$ - [F,L]
+    RewriteRule ^nginx\.conf\.example$ - [F,L]
+</IfModule>
+
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>

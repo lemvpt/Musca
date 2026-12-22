@@ -1,0 +1,11 @@
+# Private runtime data: database and encryption key. Never commit these.
+**/data/*
+!**/data/.htaccess
+**/data-*/
+**/.app_key
+*.sqlite
+*.sqlite-*
+
+# Local settings and system files
+.env
+.DS_Store

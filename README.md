@@ -177,6 +177,32 @@ All taken at 1280 × 960 with the settings fields left empty. Open the [`screens
 ### Updating
 Replace the code files and keep your data folder. The database schema updates itself on the next visit.
 
+## Docker
+
+Musca also runs as a container (PHP 8.3 with Apache), published as **`ghcr.io/lemvpt/musca`** for `amd64` and `arm64` (including Raspberry Pi and Apple Silicon). The database, encryption key and sign-in sessions live in the `/data` volume, so they survive updates.
+
+Download [`compose.yaml`](compose.yaml) and start it:
+
+```bash
+docker compose up -d
+```
+
+Or without Compose:
+
+```bash
+docker run -d --name musca --restart unless-stopped -p 8080:80 -v musca-data:/data ghcr.io/lemvpt/musca:latest
+```
+
+Tags: `latest`, or a dated release such as `2026-12-22`. To build the image yourself instead, uncomment `build: .` in `compose.yaml` and run `docker compose up -d --build`.
+
+Musca is then on port **8080**. Open it straight away and create the admin account, then carry on from step 6 of [Installation](#installation).
+
+- **Put HTTPS in front.** Run it behind a reverse proxy (Caddy, Traefik, nginx Proxy Manager, Cloudflare Tunnel…) that sends `X-Forwarded-Proto` and `X-Forwarded-For`. Musca then marks its cookies secure and sees each visitor's real address for the sign-in limit. Set the proxy's timeout above 60 seconds: each generation step takes about that long.
+- **Settings:** the environment variables in the table above go under `environment:` in [`compose.yaml`](compose.yaml). `MUSCA_DATA_DIR` is already set to `/data`.
+- **Updating:** `docker compose pull && docker compose up -d`. The data volume is kept.
+- **Backups:** copy the volume, for example `docker run --rm -v musca-data:/data -v "$PWD":/backup alpine tar czf /backup/musca-data.tgz -C /data .`. It holds the encryption key, so keep the backup private.
+- **Jellyfin or Lidarr on the same machine:** use the host's LAN address, or put the containers on one Docker network and use their names (for example `http://jellyfin:8096`). `localhost` inside the container is the container itself.
+
 ## Security notices
 
 Musca has **not** had a security review. It was written with an AI agent, so read the code before you trust it with anything important. Watch out for these in particular:
@@ -210,6 +236,7 @@ app/            PHP classes: recommendation engine, source resolver, Jellyfin / 
 assets/         CSS, JavaScript (app.js, player.js) and icons
 config/         config.php: data folder, database, session and key settings
 data/           private: database and encryption key (created at runtime, never commit it)
+docker/         PHP and Apache settings for the Docker image (Dockerfile, compose.yaml at the top)
 screenshots/    screenshots for this README
 index.php       the single-page app
 ```

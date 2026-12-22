@@ -1,0 +1,22 @@
+services:
+  musca:
+    image: ghcr.io/lemvpt/musca:latest
+    # build: .   # build from this folder instead of pulling the published image
+    container_name: musca
+    restart: unless-stopped
+    ports:
+      - "8080:80"   # put an HTTPS reverse proxy in front of this
+    volumes:
+      - musca-data:/data
+    environment:
+      TZ: UTC
+      # MUSCA_APP_KEY: "64 hex characters"   # optional fixed encryption key, instead of /data/.app_key
+      # MUSCA_DB_DRIVER: mysql               # optional; SQLite in /data is the default
+      # MUSCA_MYSQL_HOST: db
+      # MUSCA_MYSQL_DB: musca
+      # MUSCA_MYSQL_USER: musca
+      # MUSCA_MYSQL_PASS: change-me
+
+volumes:
+  musca-data:
+    name: musca-data
