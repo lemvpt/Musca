@@ -505,6 +505,12 @@
           onError: (ev) => {
             const current = state.queue[state.index];
             if (!current) return;
+            // 153: YouTube refuses this page, not this song. Stop; every other song would fail the same way.
+            if (Number(ev && ev.data) === 153) {
+              setPlayButtonLabel(false);
+              if (typeof state.onRefused === 'function') state.onRefused();
+              return;
+            }
             const alts = altSources(current);
             current._altIdx = current._altIdx || 0;
             if (current._altIdx < alts.length) {
@@ -552,6 +558,7 @@
     if (!todo.length) return results;
 
     const YT = await loadYouTubeApi();
+    let refused = false;
     let host = document.getElementById('yt-probe-host');
     if (!host) {
       host = document.createElement('div');
@@ -582,7 +589,10 @@
           onStateChange: (ev) => {
             if (ev.data === YT.PlayerState.PLAYING) finish(true, 'played');
           },
-          onError: (ev) => finish(false, `YouTube error ${ev.data}`),
+          onError: (ev) => {
+            // 153: YouTube refuses this page, whatever the song, so it says nothing about the track.
+            if (Number(ev.data) === 153) { refused = true; finish(true, 'timeout'); } else finish(false, `YouTube error ${ev.data}`);
+          },
         },
       });
       w.probe = (videoId) => new Promise((res) => {
@@ -629,7 +639,7 @@
           r = { ok: true, reason: 'timeout' };
           switchedTo = firstUnsure > 0 ? candidates[firstUnsure] : null;
         }
-        results[i] = { track: t, ok: r.ok, reason: r.reason, switchedTo };
+        results[i] = { track: t, ok: r.ok, reason: r.reason, switchedTo, refused };
         if (typeof onResult === 'function') {
           try { onResult(results[i]); } catch (_) {}
         }
@@ -878,6 +888,7 @@
     onTrackChange: (fn) => { state.onTrackChange = fn; },
     onResolveNeeded: (fn) => { state.onResolveNeeded = fn; },
     onUnplayable: (fn) => { state.onUnplayable = fn; },
+    onRefused: (fn) => { state.onRefused = fn; },
     onSourceSwitched: (fn) => { state.onSourceSwitched = fn; },
     onPlayState: (fn) => { state.onPlayState = fn; },
     isPlaying: () => state.isPlaying,

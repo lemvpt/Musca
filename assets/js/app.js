@@ -202,6 +202,9 @@
     initRowMenu();
     initFavourites();
     initLidarrButtons();
+    window.MuscaPlayer.onRefused(() => {
+      playerNotice("YouTube refused to play here (error 153): it couldn't tell which site is asking. Reload the page and try again.", { sticky: true });
+    });
     window.MuscaPlayer.onUnplayable((track, reason) => {
       if (track.fav_id) {
         // A favourite is kept; it is only skipped this time.
@@ -1739,6 +1742,9 @@
       if (!r) {
         out.push({ status: 'fail', label: 'YouTube player', detail: 'The YouTube player did not load within 25 s.',
           fix: 'A content blocker or network filter may be blocking youtube.com in this browser. Allow youtube.com and www.youtube-nocookie.com.' });
+      } else if (r.refused) {
+        out.push({ status: 'fail', label: 'YouTube player', detail: 'YouTube refused to play here (error 153): it was not told which site embeds the player.',
+          fix: 'Check that no browser extension or proxy removes the referrer, and that the web server does not send "Referrer-Policy: no-referrer".' });
       } else if (r.ok && r.reason === 'timeout') {
         out.push({ status: 'warn', label: 'YouTube player', detail: 'The test video loaded but did not start within 15 s.',
           fix: 'Usually a slow connection; run the checks again. If it keeps happening, check the browser allows autoplay of muted video.' });

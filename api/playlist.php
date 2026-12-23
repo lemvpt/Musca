@@ -111,6 +111,10 @@ if ($action === 'report_unplayable' && $method === 'POST') {
         App::jsonResponse(['ok' => false, 'error' => 'Track not found'], 404);
     }
     $reason = mb_substr(trim((string)($body['reason'] ?? 'Playback failed')), 0, 120);
+    if ($reason === 'YouTube error 153') {
+        // YouTube refused the page, not the song (sent by pages opened before the player knew the difference).
+        App::jsonResponse(['ok' => true, 'ignored' => true]);
+    }
     $engine->markUnplayable((string)$row['artist_name'], (string)$row['title'], $reason);
     // Keep it in the playlist, greyed out; the player skips it from now on.
     App::$pdo->prepare("UPDATE playlist_tracks SET play_state = 'unplayable' WHERE id = :id")->execute([':id' => $trackId]);
@@ -218,6 +222,7 @@ if ($action === 'verify_results' && $method === 'POST') {
     $pid = (int)($body['id'] ?? 0);
     $okIds = array_map('intval', is_array($body['ok'] ?? null) ? $body['ok'] : []);
     $failed = is_array($body['failed'] ?? null) ? array_filter($body['failed'], 'is_array') : [];
+    $failed = array_filter($failed, static fn($f) => ($f['reason'] ?? '') !== 'YouTube error 153'); // the page's fault, not the song's
     $engine->applyVerification($pid, $okIds, $failed);
     $pl = $engine->fetchPlaylistById($pid);
     if ($pl === null) {

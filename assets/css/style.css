@@ -2035,6 +2035,7 @@ body.np-open {
 
 /* History lists: a divider above the first row too. It sits on the list, so every row keeps the same height. */
 #history-list:not(:empty),
+#favs-history-list:not(:empty),
 #blacklist-list:not(:empty) {
   border-top: 1px solid var(--hairline);
   margin-top: 16px;

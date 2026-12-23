@@ -1,6 +1,13 @@
 # Changelog
 
-## 2026-12-23
+## 2026-12-23 (v1.21.1)
+
+### Fixed
+- No song played in the Mac app or Safari when the web server sends a strict `Referrer-Policy` header (YouTube error 153).
+- When YouTube refuses the whole page (error 153), Musca now stops with a message instead of flagging every song as unplayable.
+- The favourites list in Settings › History was missing its top divider.
+
+## 2026-12-23 (v1.21.0)
 
 ### New
 - **Mac app:** a native window for your Musca site, with media keys, Control Centre and playback with the window closed. Source in `mac/`.
