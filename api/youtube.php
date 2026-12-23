@@ -35,6 +35,34 @@ if ($action === 'connect' && $method === 'GET') {
 
 // Step 2: Google sends the admin back here with a one-time code.
 if ($action === 'callback' && $method === 'GET') {
+    // Sign-in started in the Mac app: Google blocks app windows, so this page is open in the normal
+    // browser, which isn't signed in to Musca. This page hands the answer back; the app reopens this address in
+    // its own window, where the session and its state are checked below as usual.
+    $state = (string)($_GET['state'] ?? '');
+    if (str_starts_with($state, 'app.')) {
+        header('Cache-Control: no-store');
+        header('Content-Type: text/html; charset=utf-8');
+        header('Referrer-Policy: no-referrer');
+        $open = htmlspecialchars('musca://youtube?' . http_build_query([
+            'state' => substr($state, 4),
+            'code' => (string)($_GET['code'] ?? ''),
+            'error' => (string)($_GET['error'] ?? ''),
+        ], '', '&', PHP_QUERY_RFC3986), ENT_QUOTES);
+        echo <<<HTML
+            <!DOCTYPE html>
+            <html lang="en"><head><meta charset="utf-8"><title>Return to Musca</title>
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <style>
+              html { color-scheme: dark; background: #080808 repeating-linear-gradient(#080808 0 1px, #080809 1px 2px); color: #f2f2f2; font: 14px -apple-system, BlinkMacSystemFont, sans-serif; }
+              body { min-height: 100vh; margin: 0; display: grid; place-content: center; justify-items: center; gap: 18px; text-align: center; }
+              p { margin: 0; color: #8a8a8a; }
+              a { padding: 10px 18px; border-radius: 3px; background: #f2f2f2; color: #080808; text-decoration: none; }
+            </style></head>
+            <body><a id="open" href="{$open}">Return to Musca</a><p>You can close this tab afterwards.</p>
+            <script>location.href = document.getElementById('open').href;</script></body></html>
+            HTML;
+        exit;
+    }
     $user = App::$auth->currentUser();
     $expected = (string)($_SESSION['yt_oauth_state'] ?? '');
     unset($_SESSION['yt_oauth_state']);

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-23
+
+### New
+- **Mac app:** a native window for your Musca site, with media keys, Control Centre and playback with the window closed. Source in `mac/`.
+- **YouTube Music:** a YouTube account can be connected from the Mac app.
+
+### Fixed
+- The volume slider's track was almost invisible in Safari.
+
 ## 2026-12-22
 
 ### New

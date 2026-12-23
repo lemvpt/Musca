@@ -203,6 +203,24 @@ Musca is then on port **8080**. Open it straight away and create the admin accou
 - **Backups:** copy the volume, for example `docker run --rm -v musca-data:/data -v "$PWD":/backup alpine tar czf /backup/musca-data.tgz -C /data .`. It holds the encryption key, so keep the backup private.
 - **Jellyfin or Lidarr on the same machine:** use the host's LAN address, or put the containers on one Docker network and use their names (for example `http://jellyfin:8096`). `localhost` inside the container is the container itself.
 
+## Mac app
+
+The [`mac/`](mac/) folder has a small native app (Swift) that shows your Musca site in its own window. It needs macOS 14 or newer, on Apple Silicon or Intel, and a running Musca server: it asks for the address on first launch.
+
+- **Media controls:** media keys, Control Centre and headphone buttons play, pause, skip and seek. macOS shows Musca's title, artist and cover.
+- **Keeps playing** with the window closed. Click the Dock icon to bring the window back.
+- **Playback** menu and Dock menu with play / pause, next and previous.
+- Links open in your normal browser, and CSV exports are saved to Downloads.
+- **Connect YouTube account** opens Google in your normal browser, because Google blocks sign-in inside app windows, then returns to the app. The server needs the same version of Musca as the app or newer.
+
+To build it you need Xcode 16 or newer:
+
+```bash
+cd mac && ./build.sh
+```
+
+The app is then in `mac/build/Musca.app`, signed for use on your own Mac only. To share it, build with `SIGN_ID="Developer ID Application" ./build.sh` and have Apple notarize it. To change the icon, replace `icon.png` and run `swift make-icon.swift` before building.
+
 ## Security notices
 
 Musca has **not** had a security review. It was written with an AI agent, so read the code before you trust it with anything important. Watch out for these in particular:
@@ -237,6 +255,7 @@ assets/         CSS, JavaScript (app.js, player.js) and icons
 config/         config.php: data folder, database, session and key settings
 data/           private: database and encryption key (created at runtime, never commit it)
 docker/         PHP and Apache settings for the Docker image (Dockerfile, compose.yaml at the top)
+mac/            the Mac app (Swift)
 screenshots/    screenshots for this README
 index.php       the single-page app
 ```

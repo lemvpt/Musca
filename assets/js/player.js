@@ -76,7 +76,9 @@
     els.toggle.addEventListener('click', togglePlay);
     els.prev.addEventListener('click', prev);
     els.next.addEventListener('click', next);
-    els.volume.addEventListener('input', (e) => setVolume(Number(e.target.value)));
+    const paintVolume = () => els.volume.style.setProperty('--vol', `${els.volume.value}%`);
+    els.volume.addEventListener('input', (e) => { setVolume(Number(e.target.value)); paintVolume(); });
+    paintVolume(); // browsers may restore an earlier position on reload
     bindScrubber(els.seekBar);
     els.embedClose.addEventListener('click', () => {
       els.drawer.classList.add('hidden');
