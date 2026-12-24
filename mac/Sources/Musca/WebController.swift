@@ -14,7 +14,7 @@ final class WebController: NSObject {
         let config = WKWebViewConfiguration()
         config.mediaTypesRequiringUserActionForPlayback = [] // media keys must be able to start sound
         config.preferences.inactiveSchedulingPolicy = .none   // keep running with the window closed
-        config.applicationNameForUserAgent = "Version/18.6 Safari/605.1.15 MuscaMac/0.1"
+        config.applicationNameForUserAgent = "Version/18.6 Safari/605.1.15 MuscaMac/0.2"
         view = WKWebView(frame: .zero, configuration: config)
         super.init()
         for (name, mainFrameOnly) in [("bridge", true), ("embed", false)] {
@@ -30,7 +30,6 @@ final class WebController: NSObject {
         #if DEBUG
         view.isInspectable = true
         #endif
-        nowPlaying.onAction = { [weak self] action, time in self?.perform(action, seekTime: time) }
         nowPlaying.onArtwork = { [weak self] source, jpeg in
             self?.view.callAsyncJavaScript("window.__muscaArtwork && window.__muscaArtwork(source, cropped)",
                                            arguments: ["source": source, "cropped": "data:image/jpeg;base64," + jpeg.base64EncodedString()],

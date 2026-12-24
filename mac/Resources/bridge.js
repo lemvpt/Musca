@@ -5,7 +5,7 @@
   const handlers = {};
   const last = {}; // newest message of each type, for a player frame that loads later
 
-  // The YouTube frame shows the same song in its own Now Playing entry (see embed.js).
+  // The YouTube frame shows the song in Musca's Now Playing entry (see embed.js).
   const toFrames = (msg) => document.querySelectorAll('iframe').forEach((f) => {
     let origin = '';
     try { origin = new URL(f.src).origin; } catch (_) {}
@@ -37,7 +37,7 @@
   };
   Object.defineProperty(navigator, 'mediaSession', { value: session, configurable: true });
 
-  // Called by the app when a media key or Control Centre button is used.
+  // Called by the app's Playback menu, and for the buttons of the Now Playing entry.
   const run = (action, details) => { if (handlers[action]) handlers[action](Object.assign({ action }, details || {})); };
   Object.defineProperty(window, '__muscaMediaAction', { value: run });
 
@@ -48,9 +48,9 @@
     },
   });
 
-  // The same buttons, used on the YouTube frame's entry.
+  // The buttons of the Now Playing entry (see embed.js).
   window.addEventListener('message', (e) => {
-    if (!YOUTUBE.test(e.origin) || !e.data || typeof e.data.muscaAction !== 'string') return;
+    if (!(YOUTUBE.test(e.origin) || e.origin === 'https://open.spotify.com') || !e.data || typeof e.data.muscaAction !== 'string') return;
     e.stopImmediatePropagation();
     if (e.data.muscaAction === 'hello') Object.values(last).forEach(toFrames);
     else run(e.data.muscaAction, { seekTime: e.data.seekTime });

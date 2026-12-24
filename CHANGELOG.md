@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-24 (v1.21.2)
+
+### Fixed
+- Mac app 0.2: macOS showed two media controls for the same song. There is now one, with previous, pause and next.
+
 ## 2026-12-23 (v1.21.1)
 
 ### Fixed
