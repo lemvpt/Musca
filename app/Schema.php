@@ -180,6 +180,7 @@ final class Schema
         self::ensureColumn($pdo, $isSqlite, 'playlists', 'yt_playlist_id', $varchar(64) . ' NULL');
         self::ensureColumn($pdo, $isSqlite, 'playlists', 'yt_synced_at', $varchar(32) . ' NULL');
         self::ensureColumn($pdo, $isSqlite, 'playlists', 'yt_lock', 'INT NULL');
+        self::ensureColumn($pdo, $isSqlite, 'playlists', 'yt_create_at', 'INT NULL'); // when its YouTube copy was last asked for
         // Playlist number ("#07"), fixed when it is generated: deleting another playlist never changes it.
         self::ensureColumn($pdo, $isSqlite, 'playlists', 'number', 'INT NULL');
         // Older playlists get the number they were shown with (oldest = 1), once.

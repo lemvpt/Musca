@@ -744,6 +744,8 @@
     if (!res) return;
     if (!res.ok) {
       showNotice('pl-note', `YouTube: ${String(res.error || 'could not send the playlist.').replace(/^YouTube:\s*/, '')}`);
+    } else if (!res.done) {
+      if (!quiet) showNotice('pl-note', 'The playlist is still being sent to YouTube. Reload in a few minutes to check.');
     } else if (!quiet) {
       showNotice('pl-note', res.already
         ? 'This playlist is already on YouTube. Open it with the YouTube Music button.'

@@ -20,6 +20,11 @@ final class YouTubeAccount
     private PDO $pdo;
     private SettingsRepo $settings;
     private ?string $accessToken = null;
+    private int $lock = 0;
+
+    private const DESCRIPTION = 'Daily discovery playlist made by Musca';
+    /** Seconds YouTube may take before a new playlist shows up everywhere. */
+    private const SETTLE = 900;
 
     public function __construct(PDO $pdo, SettingsRepo $settings)
     {
@@ -129,8 +134,9 @@ final class YouTubeAccount
     }
 
     /**
-     * 'send': copies a playlist to YouTube once. A playlist that was sent completely is never
-     * sent again; an unfinished send carries on. 'prune': only removes tracks that were
+     * 'send': copies a playlist to YouTube once. It first looks at what is on YouTube: a copy with
+     * songs is kept (and completed if a send was cut short), an empty one is replaced, and a new
+     * one is only made when there is none. 'prune': only removes tracks that were
      * blacklisted since, from a playlist already on YouTube.
      * Stops after $budget seconds; the caller repeats while 'done' is false.
      */
@@ -145,28 +151,119 @@ final class YouTubeAccount
         if ($prune && (string)($playlist['yt_playlist_id'] ?? '') === '') {
             return ['ok' => true, 'done' => true, 'yt_playlist_id' => '', 'added' => 0, 'removed' => 0];
         }
-        if (!$prune && (string)($playlist['yt_synced_at'] ?? '') !== '') {
-            return ['ok' => true, 'done' => true, 'already' => true, 'yt_playlist_id' => (string)$playlist['yt_playlist_id'], 'added' => 0, 'removed' => 0];
-        }
         // One sender at a time, so two open tabs can't create two YouTube playlists.
         $claim = $this->pdo->prepare('UPDATE playlists SET yt_lock = :now WHERE id = :id AND (yt_lock IS NULL OR yt_lock < :stale)');
-        $claim->execute([':now' => time(), ':id' => $pid, ':stale' => time() - 150]);
+        $this->lock = time();
+        $claim->execute([':now' => $this->lock, ':id' => $pid, ':stale' => time() - 150]);
         if ($claim->rowCount() === 0) {
             return ['ok' => true, 'done' => false, 'busy' => true, 'yt_playlist_id' => (string)($playlist['yt_playlist_id'] ?? ''), 'added' => 0, 'removed' => 0];
         }
         try {
             // Re-read under the lock: another tab may have just finished.
-            $row = $this->pdo->prepare('SELECT yt_playlist_id, yt_synced_at FROM playlists WHERE id = :id');
+            $row = $this->pdo->prepare('SELECT yt_playlist_id, yt_synced_at, yt_create_at FROM playlists WHERE id = :id');
             $row->execute([':id' => $pid]);
-            $cur = $row->fetch() ?: [];
-            $playlist['yt_playlist_id'] = $cur['yt_playlist_id'] ?? null;
-            if (!$prune && (string)($cur['yt_synced_at'] ?? '') !== '') {
-                return ['ok' => true, 'done' => true, 'already' => true, 'yt_playlist_id' => (string)$cur['yt_playlist_id'], 'added' => 0, 'removed' => 0];
-            }
+            $playlist = array_merge($playlist, $row->fetch() ?: []);
+            $row->closeCursor(); // left open, SQLite refuses our own writes if another page writes meanwhile
             return $this->runSync($playlist, $start, $budget, $prune);
         } finally {
-            $this->pdo->prepare('UPDATE playlists SET yt_lock = NULL WHERE id = :id')->execute([':id' => $pid]);
+            // Only our own claim: a sender that took over a stale one keeps it.
+            $this->pdo->prepare('UPDATE playlists SET yt_lock = NULL WHERE id = :id AND yt_lock = :l')->execute([':id' => $pid, ':l' => $this->lock]);
         }
+    }
+
+    /** Renews the claim during a long send. False if another sender has taken over. */
+    private function keepLock(int $pid): bool
+    {
+        $now = max(time(), $this->lock);
+        $st = $this->pdo->prepare('UPDATE playlists SET yt_lock = :now WHERE id = :id AND yt_lock = :l');
+        $st->execute([':now' => $now, ':id' => $pid, ':l' => $this->lock]);
+        if ($now !== $this->lock && $st->rowCount() === 0) {
+            return false;
+        }
+        $this->lock = $now;
+        return true;
+    }
+
+    /** Every playlist on the account, or ['error' => ...]: an incomplete list is never returned as a full one. */
+    public function listMine(): array
+    {
+        $out = [];
+        $page = '';
+        do {
+            $q = ['part' => 'snippet,contentDetails', 'mine' => 'true', 'maxResults' => 50];
+            if ($page !== '') {
+                $q['pageToken'] = $page;
+            }
+            $res = $this->call('GET', '/playlists?' . http_build_query($q));
+            if (!$res['ok'] || !isset($res['data']['items'])) {
+                return ['error' => $res['error'] ?? 'YouTube: could not list the playlists on the account.'];
+            }
+            foreach ($res['data']['items'] as $it) {
+                $out[(string)$it['id']] = [
+                    'title' => (string)($it['snippet']['title'] ?? ''),
+                    'made_by_musca' => str_starts_with((string)($it['snippet']['description'] ?? ''), self::DESCRIPTION),
+                    'count' => (int)($it['contentDetails']['itemCount'] ?? -1), // -1: not told, so not known to be empty
+                ];
+            }
+            $page = (string)($res['data']['nextPageToken'] ?? '');
+        } while ($page !== '');
+        return $out;
+    }
+
+    /**
+     * Finds this playlist's copies on YouTube, by the saved id and by name (a copy whose id was never saved).
+     * Returns ['use' => id or '', 'have' => its songs, 'empty' => ids to replace], or ['error' => ...].
+     */
+    private function findCopies(array $playlist): array
+    {
+        $mine = $this->listMine();
+        if (isset($mine['error'])) {
+            return $mine;
+        }
+        $linked = (string)($playlist['yt_playlist_id'] ?? '');
+        $sinceCreate = time() - (int)($playlist['yt_create_at'] ?? 0);
+        $title = self::titleFor($playlist)['title'];
+        $ids = array_keys(array_filter($mine, static fn($p) => $p['made_by_musca'] && $p['title'] === $title));
+        if ($linked !== '') {
+            $ids = array_merge([$linked], array_values(array_diff($ids, [$linked])));
+        }
+        $best = '';
+        $have = [];
+        $empty = [];
+        foreach ($ids as $id) {
+            $id = (string)$id;
+            $items = $this->listItems($id);
+            if (isset($items['error'])) {
+                return ['error' => $items['error']];
+            }
+            if ($items === null) {
+                // YouTube can deny knowing a playlist for a while after making it. Only one that is
+                // missing from the account too, and isn't new, was really deleted.
+                if (isset($mine[$id]) || $sinceCreate < self::SETTLE) {
+                    return ['error' => 'YouTube is still setting up this playlist. Try again in a few minutes.'];
+                }
+                continue;
+            }
+            if (!$items) {
+                if (isset($mine[$id]) && $mine[$id]['count'] > 0) {
+                    return ['error' => 'YouTube is still updating this playlist. Try again in a few minutes.'];
+                }
+                $empty[] = $id;
+            } elseif ($best === '' || ($best !== $linked && count($items) > count($have))) {
+                $best = $id;
+                $have = $items;
+            }
+        }
+        // An empty copy that an earlier try of this send made: fill it, so failed tries don't pile up.
+        if ($best === '' && $empty && (int)($playlist['yt_create_at'] ?? 0) > 0) {
+            if (in_array($linked, $empty, true)) {
+                $best = $linked;
+            } elseif ($linked === '') {
+                $best = (string)end($empty); // made, but its id never reached us
+            }
+            $empty = array_values(array_diff($empty, [$best]));
+        }
+        return ['use' => $best, 'have' => $have, 'empty' => $empty];
     }
 
     private function runSync(array $playlist, int $start, int $budget, bool $prune): array
@@ -183,33 +280,55 @@ final class YouTubeAccount
         }
 
         $ytId = (string)($playlist['yt_playlist_id'] ?? '');
-        $have = [];
-        if ($ytId !== '') {
-            $items = $this->listItems($ytId);
-            if ($items === null) {
-                if ($prune) {
-                    return ['ok' => true, 'done' => true, 'yt_playlist_id' => $ytId, 'added' => 0, 'removed' => 0];
-                }
-                $ytId = ''; // deleted on YouTube before the first send finished: make a new one
-            } elseif (isset($items['error'])) {
-                return ['ok' => false, 'error' => $items['error']];
-            } else {
-                $have = $items;
+        $synced = (string)($playlist['yt_synced_at'] ?? '') !== '';
+        $empty = [];
+        if ($prune) {
+            $have = $this->listItems($ytId);
+            if ($have === null) {
+                return ['ok' => true, 'done' => true, 'yt_playlist_id' => $ytId, 'added' => 0, 'removed' => 0];
             }
-        }
-        if ($ytId === '') {
+            if (isset($have['error'])) {
+                return ['ok' => false, 'error' => $have['error']];
+            }
+        } else {
+            $found = $this->findCopies($playlist);
+            if (isset($found['error'])) {
+                return ['ok' => false, 'yt_playlist_id' => $ytId, 'error' => $found['error']];
+            }
+            // Sent before: done if its songs are there, and also if it was deleted on YouTube on purpose.
+            if ($synced && ($found['use'] !== '' || !$found['empty'])) {
+                return ['ok' => true, 'done' => true, 'already' => true, 'yt_playlist_id' => $ytId, 'added' => 0, 'removed' => 0];
+            }
             if (!$want) {
                 return ['ok' => false, 'error' => 'This playlist has no YouTube tracks to send.'];
             }
-            $created = $this->call('POST', '/playlists?part=snippet,status', [
-                'snippet' => self::titleFor($playlist),
-                'status' => ['privacyStatus' => $this->settings->get('youtube_export_privacy', 'private') === 'unlisted' ? 'unlisted' : 'private'],
-            ]);
-            if (!$created['ok']) {
-                return $created;
+            $have = $found['have'];
+            $empty = $found['empty'];
+            if ($found['use'] === '') {
+                // The last attempt may have made one without us hearing back: give it time to show up.
+                if ($ytId === '' && time() - (int)($playlist['yt_create_at'] ?? 0) < self::SETTLE) {
+                    return ['ok' => false, 'error' => 'YouTube has not confirmed the last attempt yet. Try again in a few minutes.'];
+                }
+                $this->pdo->prepare('UPDATE playlists SET yt_create_at = :t WHERE id = :id')->execute([':t' => time(), ':id' => $pid]);
+                $created = $this->call('POST', '/playlists?part=snippet,status', [
+                    'snippet' => self::titleFor($playlist),
+                    'status' => ['privacyStatus' => $this->settings->get('youtube_export_privacy', 'private') === 'unlisted' ? 'unlisted' : 'private'],
+                ]);
+                if ($created['ok'] && empty($created['data']['id'])) {
+                    $created = ['ok' => false, 'status' => 0, 'error' => 'YouTube did not say which playlist it made.'];
+                }
+                if (!$created['ok']) {
+                    if ($created['status'] >= 400 && $created['status'] < 500) { // a clear no: nothing was made
+                        $this->pdo->prepare('UPDATE playlists SET yt_create_at = NULL WHERE id = :id')->execute([':id' => $pid]);
+                    }
+                    return $created;
+                }
+                $found['use'] = (string)$created['data']['id'];
             }
-            $ytId = (string)$created['data']['id'];
-            $this->pdo->prepare('UPDATE playlists SET yt_playlist_id = :y WHERE id = :id')->execute([':y' => $ytId, ':id' => $pid]);
+            if ($found['use'] !== $ytId || $synced) {
+                $ytId = $found['use'];
+                $this->pdo->prepare('UPDATE playlists SET yt_playlist_id = :y, yt_synced_at = NULL WHERE id = :id')->execute([':y' => $ytId, ':id' => $pid]);
+            }
         }
 
         $added = 0;
@@ -217,7 +336,7 @@ final class YouTubeAccount
         $skipped = 0;
         $skipReason = '';
         $done = true;
-        foreach ($have as $vid => $itemId) {
+        foreach ($prune ? $have : [] as $vid => $itemId) {
             if (isset($want[$vid])) {
                 continue;
             }
@@ -234,6 +353,9 @@ final class YouTubeAccount
                     continue;
                 }
                 if (time() - $start >= $budget) { $done = false; break; }
+                if (!$this->keepLock($pid)) {
+                    return ['ok' => true, 'done' => false, 'busy' => true, 'yt_playlist_id' => $ytId, 'added' => $added, 'removed' => 0];
+                }
                 $ins = $this->insertItem($ytId, $vid);
                 if (!$ins['ok']) {
                     // A single video YouTube won't take (removed, private, blocked) shouldn't stop the rest.
@@ -249,12 +371,19 @@ final class YouTubeAccount
             }
         }
         if ($done && !$prune && $want && $added === 0 && !array_intersect_key($want, $have)) {
-            // Nothing landed: leave it unsent so it is tried again, and say why.
+            // Nothing landed: don't leave an empty playlist behind, and say why. It can be sent again.
+            if (!$have && $this->deleteRemote($ytId)['ok']) {
+                $this->pdo->prepare('UPDATE playlists SET yt_playlist_id = NULL, yt_create_at = NULL WHERE id = :id')->execute([':id' => $pid]);
+                $ytId = '';
+            }
             return ['ok' => false, 'yt_playlist_id' => $ytId, 'added' => 0,
                 'error' => 'YouTube refused every song' . ($skipReason !== '' ? ': ' . preg_replace('/^YouTube:\s*/', '', $skipReason) : '.')];
         }
         if ($done && !$prune) {
             $this->pdo->prepare('UPDATE playlists SET yt_synced_at = :t WHERE id = :id')->execute([':t' => gmdate('c'), ':id' => $pid]);
+            foreach ($empty as $old) {
+                $this->deleteRemote($old); // replaced by the one just filled
+            }
         }
         return ['ok' => true, 'done' => $done, 'yt_playlist_id' => $ytId, 'added' => $added, 'removed' => $removed, 'skipped' => $skipped];
     }
@@ -263,7 +392,7 @@ final class YouTubeAccount
     {
         return [
             'title' => sprintf('Musca #%02d', (int)($playlist['history_index'] ?? $playlist['id'] ?? 0)),
-            'description' => 'Daily discovery playlist made by Musca: ' . mb_substr((string)($playlist['title'] ?? ''), 0, 200),
+            'description' => self::DESCRIPTION . ': ' . mb_substr((string)($playlist['title'] ?? ''), 0, 200),
         ];
     }
 

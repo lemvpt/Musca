@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-27 (v1.21.3)
+
+### Fixed
+- The same playlist could be sent to YouTube more than once, often leaving an empty copy behind. Musca now looks at what is on YouTube before sending: a copy with songs is kept, an empty one is replaced, and a new one is made only when there is none.
+- Failed or unanswered requests to YouTube no longer lead to a second copy, and a playlist whose songs are all refused is not left empty on YouTube.
+- The page no longer says a playlist was sent while it is still being sent.
+
 ## 2026-12-24 (v1.21.2)
 
 ### Fixed
