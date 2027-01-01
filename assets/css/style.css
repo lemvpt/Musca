@@ -2556,9 +2556,9 @@ body.np-open {
 .shuf-card {
   position: relative;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: 30px auto minmax(0, 1fr) auto; /* number and cover line up with the rows below */
   align-items: center;
-  gap: 24px;
+  gap: 14px;
   height: var(--shuf-card);
   padding: 10px var(--row-pad-x);
   border-bottom: 1px solid var(--hairline);
@@ -2632,8 +2632,13 @@ body.np-open {
   outline-offset: -4px;
 }
 
+.shuf-num {
+  text-align: center;
+}
+
 .shuf-info {
   min-width: 0;
+  padding-left: 10px;
 }
 
 .shuf-title,
@@ -2680,9 +2685,12 @@ body.np-open {
   color: #6a6a6a;
 }
 
+/* A column centred on the remove buttons of the rows below */
 .shuf-actions {
   display: flex;
+  flex-direction: column;
   gap: 8px;
+  margin-right: -3px;
 }
 
 .shuf-actions .btn {
@@ -2748,27 +2756,24 @@ body.np-open {
     margin: 0;
   }
 
-  /* Large row: cover beside title, artist and album, with the buttons underneath */
+  /* Large row: cover, then title, artist and album, then the buttons */
   .shuf-card {
-    grid-template-columns: auto minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) auto;
-    column-gap: 14px;
-    row-gap: 0;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 12px;
   }
 
-  .shuf-art {
-    grid-row: 1 / 3;
+  .shuf-num {
+    display: none;
   }
 
   .shuf-info {
-    align-self: start;
-    padding-top: 2px;
+    padding-left: 0;
   }
 
   .shuf-title {
     display: -webkit-box;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
+    -webkit-line-clamp: 3;
     white-space: normal;
     font-size: 17px;
     line-height: 21px;
@@ -2790,7 +2795,7 @@ body.np-open {
 
   .shuf-actions {
     gap: 4px;
-    margin-left: -10px;
+    margin-right: -7px; /* 44px buttons, still centred on the 30px ones below */
   }
 
   .shuf-actions .btn {

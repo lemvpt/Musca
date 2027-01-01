@@ -1,5 +1,11 @@
 # Changelog
 
+## 2027-01-01 (v1.22.1)
+
+### Changed
+- Shuffle: the large first row lines up with the rows below it. It shows its number, 01, the cover starts at the same edge as the small covers, and the favourite, add and ban buttons form a column above the remove buttons.
+- Shuffle: the running time and song count under the page title are gone.
+
 ## 2027-01-01 (v1.22.0)
 
 ### New

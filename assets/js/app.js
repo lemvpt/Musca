@@ -1166,7 +1166,7 @@
   const SHUF_SIZE = 20;
   const SHUF_RESERVE = 10;
   const shuf = {
-    items: [], reserve: [], history: [], recent: [], total: 0,
+    items: [], reserve: [], history: [], recent: [],
     loaded: false, drawing: false, gen: 0, playedId: 0, back: false,
     rows: new Map(), anims: [], ghosts: [], animToken: 0, lastMove: 0,
   };
@@ -1199,7 +1199,6 @@
       });
       if (gen !== shuf.gen) return; // reshuffled meanwhile
       if (!data.ok) { playerNotice(data.error || 'Could not load songs to shuffle.'); return; }
-      shuf.total = Number(data.total) || 0;
       shuf.loaded = true;
       const have = new Set([...shuf.items, ...shuf.reserve].map((t) => Number(t.id)));
       shuf.reserve.push(...(data.tracks || []).filter((t) => !have.has(Number(t.id))));
@@ -1382,6 +1381,7 @@
     card.dataset.trackId = t.id;
     card.setAttribute('role', 'listitem');
     card.innerHTML = `
+      <div class="track-idx shuf-num">01</div>
       <div class="shuf-art">${artImg(art.small)}${art.large !== art.small ? artImg(art.large, `shuf-art-lg${art.bars ? ' is-letterboxed' : ''}`) : ''}
         <button type="button" class="shuf-toggle"></button>
       </div>
@@ -1431,11 +1431,6 @@
   }
 
   function renderShuffleHead() {
-    const sec = shuf.items.reduce((sum, t) => sum + Math.max(0, Number(t.duration_sec) || 0), 0);
-    const mins = Math.round(sec / 60);
-    const run = [Math.floor(mins / 60), mins % 60].map((n) => String(n).padStart(2, '0')).join(':');
-    document.getElementById('shuf-sub').innerHTML = shuf.items.length
-      ? `${run}<span class="pl-sub-sep" aria-hidden="true">|</span>${shuf.items.length} of ${shuf.total} songs from all playlists` : '';
     document.getElementById('shuf-empty').classList.toggle('hidden', !shuf.loaded || shuf.items.length > 0);
     document.getElementById('shuf-play').disabled = !shuf.items.length;
     document.getElementById('shuf-reshuffle').disabled = !shuf.items.length;
@@ -1587,7 +1582,7 @@
       run(title, [{ color: '#f2f2f2' }, { color: getComputedStyle(title).color }]);
       run(artist, [{ color: '#8a8a8a' }, { color: getComputedStyle(artist).color }]);
       // Decoration only fades: the extra lines and buttons, once there is room for them.
-      card.querySelectorAll('.shuf-more, .shuf-actions, .shuf-toggle').forEach((el) => {
+      card.querySelectorAll('.shuf-num, .shuf-more, .shuf-actions, .shuf-toggle').forEach((el) => {
         run(el, [{ opacity: 0 }, {}], { delay: dur * 0.5, duration: dur * 0.5, easing: 'ease-out', fill: 'backwards' });
       });
       // What only the small row had (number, length, buttons) goes at once.

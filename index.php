@@ -168,7 +168,6 @@ $basePath = App::basePath();
         <div class="section-head playlist-head">
           <div>
             <h1>Shuffle</h1>
-            <p id="shuf-sub" class="pl-sub muted mono-sm"></p>
           </div>
           <div class="playlist-actions">
             <div class="actions-row">
