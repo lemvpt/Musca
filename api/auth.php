@@ -63,6 +63,29 @@ if ($action === 'logout' && $method === 'POST') {
     App::jsonResponse(['ok' => true]);
 }
 
+// Keyboard shortcuts of the signed-in user: action => key, only the ones that differ from the defaults.
+if ($action === 'keymap') {
+    $me = App::requireAuth();
+    if ($method === 'POST') {
+        App::requireCsrf();
+        $keys = [];
+        foreach ((array)(App::readJsonBody()['keymap'] ?? []) as $name => $key) {
+            if (is_string($name) && is_string($key) && preg_match('/^[a-z_]{1,24}$/', $name) && mb_strlen($key) <= 24 && count($keys) < 40) {
+                $keys[$name] = $key;
+            }
+        }
+        App::$pdo->prepare('UPDATE users SET keymap_json = :k WHERE id = :id')->execute([
+            ':k' => $keys ? json_encode($keys, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) : null,
+            ':id' => (int)$me['id'],
+        ]);
+        App::jsonResponse(['ok' => true]);
+    }
+    $st = App::$pdo->prepare('SELECT keymap_json FROM users WHERE id = :id');
+    $st->execute([':id' => (int)$me['id']]);
+    $saved = json_decode((string)$st->fetchColumn(), true);
+    App::jsonResponse(['ok' => true, 'keymap' => (object)(is_array($saved) ? $saved : [])]);
+}
+
 if ($action === 'users' && $method === 'GET') {
     App::requireAdmin();
     App::jsonResponse([

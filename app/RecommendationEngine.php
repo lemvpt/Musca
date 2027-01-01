@@ -353,6 +353,75 @@ final class RecommendationEngine
         return $set;
     }
 
+    /**
+     * Random songs from all playlists. A song that is in several playlists counts once; banned,
+     * disabled and unplayable ones are left out.
+     * @param int[] $queuedIds playlist track ids that must not come back
+     * @param int[] $recentIds playlist track ids to avoid while there are others
+     * @return array{tracks: array<int,array>, total: int}
+     */
+    public function shuffleTracks(int $count, array $queuedIds, array $recentIds): array
+    {
+        [$badTracks, $badArtists] = $this->loadBlacklist();
+        $unplayable = $this->loadUnplayableSet();
+        $queuedIds = array_fill_keys($queuedIds, true);
+        $recentIds = array_fill_keys($recentIds, true);
+        $queued = [];
+        $recent = [];
+        $songs = [];
+        $rows = $this->pdo->query('SELECT id, artist_name, title, play_state FROM playlist_tracks')->fetchAll();
+        foreach ($rows as $r) {
+            $id = (int)$r['id'];
+            $key = self::songKey((string)$r['artist_name'], (string)$r['title']);
+            if (isset($queuedIds[$id])) {
+                $queued[$key] = true;
+            }
+            if (isset($recentIds[$id])) {
+                $recent[$key] = true;
+            }
+            $trackKey = self::trackKey((string)$r['artist_name'], (string)$r['title']);
+            if ($r['play_state'] !== 'ok' || isset($badTracks[$trackKey]) || isset($unplayable[$trackKey])
+                || isset($badArtists[App::normalizeText((string)$r['artist_name'])])) {
+                continue;
+            }
+            $songs[$key] = $id;
+        }
+        $total = count($songs);
+        $fresh = [];
+        $again = [];
+        foreach ($songs as $key => $id) {
+            if (isset($queued[$key])) {
+                continue;
+            }
+            if (isset($recent[$key])) {
+                $again[] = $id;
+            } else {
+                $fresh[] = $id;
+            }
+        }
+        shuffle($fresh);
+        shuffle($again);
+        $pick = array_slice(array_merge($fresh, $again), 0, $count);
+        if (!$pick) {
+            return ['tracks' => [], 'total' => $total];
+        }
+        $byId = [];
+        $in = implode(',', $pick);
+        foreach ($this->pdo->query(
+            "SELECT t.*, p.number AS playlist_number FROM playlist_tracks t
+             JOIN playlists p ON p.id = t.playlist_id WHERE t.id IN ($in)"
+        )->fetchAll() as $t) {
+            $byId[(int)$t['id']] = $t;
+        }
+        $tracks = [];
+        foreach ($pick as $id) {
+            if (isset($byId[$id])) {
+                $tracks[] = $byId[$id];
+            }
+        }
+        return ['tracks' => $tracks, 'total' => $total];
+    }
+
     public function getLatestGeneratedAt(): ?string
     {
         $val = $this->pdo->query('SELECT created_at FROM playlists ORDER BY created_at DESC LIMIT 1')->fetchColumn();

@@ -9,6 +9,8 @@
     ytApiLoading: false,
     pendingYtVideoId: null,
     volume: 85,
+    muted: false,
+    onPrev: null,
     timer: null,
     onTrackChange: null,
     onResolveNeeded: null,
@@ -38,6 +40,7 @@
     els.next = document.getElementById('p-next');
     els.time = document.getElementById('p-time');
     els.volume = document.getElementById('p-volume');
+    els.mute = document.getElementById('p-mute');
     els.ban = document.getElementById('p-ban');
     els.seekBar = document.getElementById('player-seek-bar');
     els.progressFill = document.getElementById('player-progress-fill');
@@ -76,45 +79,18 @@
     els.toggle.addEventListener('click', togglePlay);
     els.prev.addEventListener('click', prev);
     els.next.addEventListener('click', next);
-    const paintVolume = () => els.volume.style.setProperty('--vol', `${els.volume.value}%`);
-    els.volume.addEventListener('input', (e) => { setVolume(Number(e.target.value)); paintVolume(); });
-    paintVolume(); // browsers may restore an earlier position on reload
+    els.volume.addEventListener('input', (e) => setVolume(Number(e.target.value)));
+    // Let go of the slider after dragging it, so the arrow keys go back to being shortcuts.
+    els.volume.addEventListener('pointerup', () => els.volume.blur());
+    els.mute.addEventListener('click', toggleMute);
+    setVolume(Number(els.volume.value)); // browsers may restore an earlier position on reload
     bindScrubber(els.seekBar);
     els.embedClose.addEventListener('click', () => {
       els.drawer.classList.add('hidden');
     });
 
     startProgressLoop();
-    initKeyboard();
     initMediaSession();
-  }
-
-  // ---------- Keyboard: Space = play/pause, Left/Right = previous/next ----------
-  function initKeyboard() {
-    document.addEventListener('keydown', (e) => {
-      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-      if (e.key !== ' ' && e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-      const t = e.target;
-      // Leave typing, sliders, dropdowns and dialogs to the browser.
-      if (t && t.closest && t.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="dialog"]')) return;
-      if (els.drawer && !els.drawer.classList.contains('hidden') && els.drawer.contains(t)) return;
-      // Tabs use the arrow keys themselves.
-      if (t && t.closest && t.closest('[role="tab"]')) return;
-      // A button or link reached with the keyboard keeps Space for itself. One that only has
-      // focus because it was clicked does not, so Space still plays / pauses after a click.
-      const control = t && t.closest ? t.closest('button, a') : null;
-      if (e.key === ' ' && control && control.matches(':focus-visible')) return;
-      if (!state.queue.length) return;
-      if (e.key === ' ') {
-        e.preventDefault(); // no page scroll, and no click on a clicked button that kept focus
-        if (control) control.blur();
-        togglePlay();
-      } else if (state.index >= 0) {
-        e.preventDefault();
-        if (e.key === 'ArrowLeft') prev();
-        else next();
-      }
-    });
   }
 
   // ---------- Media Session: title, artist and artwork for the browser / OS media controls ----------
@@ -457,7 +433,7 @@
     if (state.ytReady && state.ytPlayer) {
       if (videoId) {
         state.ytPlayer.loadVideoById(videoId);
-        state.ytPlayer.setVolume(state.volume);
+        applyVolume();
       }
       return;
     }
@@ -486,7 +462,7 @@
         events: {
           onReady: (ev) => {
             state.ytReady = true;
-            ev.target.setVolume(state.volume);
+            applyVolume();
             if (state.pendingYtVideoId) {
               ev.target.loadVideoById(state.pendingYtVideoId);
               state.pendingYtVideoId = null;
@@ -499,7 +475,9 @@
               setPlayButtonLabel(false);
             } else if (ev.data === window.YT.PlayerState.ENDED) {
               setPlayButtonLabel(false);
+              state.auto = true; // moving on by itself, not because of a key or a click
               next();
+              state.auto = false;
             }
           },
           onError: (ev) => {
@@ -762,7 +740,8 @@
       els.source.textContent = 'RESOLVING...';
       const updated = await state.onResolveNeeded(track);
       if (token !== state.playToken) return; // user picked another track meanwhile
-      if (updated) {
+      index = state.index; // the queue may have changed around the song meanwhile
+      if (updated && index >= 0) {
         track = updated;
         state.queue[index] = updated;
         updateArtwork(track);
@@ -775,7 +754,7 @@
     updateProgressUi(0, track.duration_sec || 0);
 
     if (typeof state.onTrackChange === 'function') {
-      state.onTrackChange(index, track);
+      state.onTrackChange(index, track, !!state.auto);
     }
 
     if ((track.source_type === 'ytmusic' || track.source_type === 'youtube') && track.source_id) {
@@ -793,7 +772,7 @@
     }
 
     // No embeddable source could be found: skip it instead of leaving the player stuck.
-    skipUnplayable(index, 'No playable source');
+    skipUnplayable(state.index, 'No playable source'); // onTrackChange may have moved the queue
   }
 
   function togglePlay() {
@@ -821,6 +800,7 @@
 
   function prev() {
     if (state.queue.length === 0) return;
+    if (typeof state.onPrev === 'function' && state.onPrev()) return; // the shuffle queue keeps its own history
     if (state.index < 0) { playAt(0); return; } // nothing selected yet: start from the top
     playAt((state.index - 1 + state.queue.length) % state.queue.length, -1);
   }
@@ -832,11 +812,36 @@
     }
   }
 
+  function applyVolume() {
+    const yt = state.ytPlayer;
+    if (!yt || typeof yt.setVolume !== 'function') return;
+    yt.setVolume(state.volume);
+    if (state.muted) yt.mute();
+    else yt.unMute();
+  }
+
+  function paintVolume() {
+    els.volume.value = String(state.volume);
+    els.volume.style.setProperty('--vol', `${state.muted ? 0 : state.volume}%`);
+    const label = state.muted ? 'Unmute' : 'Mute';
+    els.mute.classList.toggle('is-muted', state.muted);
+    els.mute.setAttribute('aria-pressed', state.muted ? 'true' : 'false');
+    els.mute.setAttribute('aria-label', label);
+    els.mute.title = label;
+  }
+
+  /** Choosing a volume also ends a mute. */
   function setVolume(val) {
-    state.volume = Math.min(100, Math.max(0, val));
-    if (state.ytPlayer && typeof state.ytPlayer.setVolume === 'function') {
-      state.ytPlayer.setVolume(state.volume);
-    }
+    state.volume = Math.min(100, Math.max(0, Math.round(val)));
+    state.muted = false;
+    applyVolume();
+    paintVolume();
+  }
+
+  function toggleMute() {
+    state.muted = !state.muted;
+    applyVolume();
+    paintVolume();
   }
 
   function setQueue(tracks) {
@@ -847,6 +852,21 @@
       state.index = state.queue.findIndex((t) => Number(t.id) === Number(playing.id));
     }
     if (!playing) showIdle();
+    if (state.queue.length) prepareYouTube();
+  }
+
+  /** Stop, and load a queue that hasn't started. */
+  function loadQueue(tracks) {
+    state.playToken++;
+    state.pendingYtVideoId = null;
+    stopActiveEngines('none');
+    state.activeEngine = null;
+    state.index = -1;
+    state.queue = Array.isArray(tracks) ? tracks.slice() : [];
+    setPlayButtonLabel(false);
+    updateArtwork({});
+    showIdle();
+    setBanEnabled(false);
     if (state.queue.length) prepareYouTube();
   }
 
@@ -885,6 +905,12 @@
     getCurrentIndex: () => state.index,
     getCurrentTrack: () => (state.index >= 0 ? state.queue[state.index] || null : null),
     blockTracks,
+    loadQueue,
+    restart: () => seek(0),
+    getVolume: () => state.volume,
+    setVolume,
+    toggleMute,
+    onPrev: (fn) => { state.onPrev = fn; },
     onTrackChange: (fn) => { state.onTrackChange = fn; },
     onResolveNeeded: (fn) => { state.onResolveNeeded = fn; },
     onUnplayable: (fn) => { state.onUnplayable = fn; },

@@ -41,6 +41,7 @@ $basePath = App::basePath();
       <div class="topbar-inner">
         <a href="#playlist" class="brand brand-link" id="brand-home" aria-label="MUSCA — go to playlist"><img src="assets/img/logo-mark.svg" alt="" class="brand-mark" width="11" height="24"><span>MUSCA</span></a>
         <div class="topbar-nav">
+        <button type="button" class="nav-link nav-icon nav-shuffle" id="nav-shuffle" data-route="shuffle" aria-label="Shuffle" title="Shuffle"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h3.2c1.7 0 3.2.8 4.2 2.2l3.2 5.6c1 1.4 2.5 2.2 4.2 2.2H21"/><path d="M3 17h3.2c1.7 0 3.2-.8 4.2-2.2M13.6 9.2C14.6 7.8 16.1 7 17.8 7H21"/><path d="M18.2 4.2 21 7l-2.8 2.8"/><path d="M18.2 14.2 21 17l-2.8 2.8"/></svg></button>
         <button type="button" class="nav-link nav-icon nav-fav" id="nav-favs" data-route="favourites" aria-label="Favourites" title="Favourites"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20.3s-7.6-4.6-8.9-9.6C2.3 7.4 4.4 4.3 7.6 4.3c1.9 0 3.4 1.1 4.4 2.7 1-1.6 2.5-2.7 4.4-2.7 3.2 0 5.3 3.1 4.5 6.4-1.3 5-8.9 9.6-8.9 9.6z"/></svg></button>
         <button type="button" class="nav-link nav-icon" id="nav-settings" data-route="settings" aria-label="Settings" title="Settings"><svg class="nav-ico-home hidden" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21V10.5L12 2.5l8 8V21z"/><path d="M7.5 17.25h9"/></svg><svg class="nav-ico-settings" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
         </div>
@@ -162,6 +163,28 @@ $basePath = App::basePath();
         </div>
       </section>
 
+      <!-- SHUFFLE VIEW: an endless queue of 20 songs from all playlists; the first one is the large row -->
+      <section id="view-shuffle" class="view hidden">
+        <div class="section-head playlist-head">
+          <div>
+            <h1>Shuffle</h1>
+            <p id="shuf-sub" class="pl-sub muted mono-sm"></p>
+          </div>
+          <div class="playlist-actions">
+            <div class="actions-row">
+              <button type="button" id="shuf-play" class="btn btn-primary btn-sm" disabled>
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M6 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 6 4.5z"/></svg>
+                Play
+              </button>
+              <button type="button" id="shuf-reshuffle" class="btn btn-sm" title="Replace the whole queue" disabled>Reshuffle</button>
+            </div>
+          </div>
+        </div>
+        <div id="shuf-note" class="notice-line hidden"></div>
+        <div id="shuf-empty" class="empty-state hidden"><p class="muted">No songs to shuffle yet. Generate a playlist first.</p></div>
+        <div id="shuf-list" class="track-table shuf-list" role="list"></div>
+      </section>
+
       <!-- SETTINGS VIEW -->
       <section id="view-settings" class="view hidden">
         <div class="section-head">
@@ -178,6 +201,7 @@ $basePath = App::basePath();
             <button type="button" class="tab admin-only" role="tab" data-settings-tab="discovery">Discovery</button>
             <button type="button" class="tab admin-only" role="tab" data-settings-tab="logs">Logs</button>
             <button type="button" class="tab admin-only" role="tab" data-settings-tab="users">Users</button>
+            <button type="button" class="tab" role="tab" data-settings-tab="keymap">Keymap</button>
             <button type="button" class="tab" role="tab" data-settings-tab="account">Account</button>
             <button type="button" class="tab admin-only" role="tab" data-settings-tab="diagnostics">Diagnostics</button>
           </div>
@@ -204,6 +228,20 @@ $basePath = App::basePath();
             </div>
             <button type="button" id="logout-btn" class="btn btn-ghost btn-sm">Sign out</button>
           </div>
+        </div>
+
+        <!-- Keymap (every user) -->
+        <div class="settings-group settings-panel hidden" data-settings-panel="keymap">
+          <div class="group-head">
+            <div>
+              <h2>Keymap</h2>
+              <p class="help-text">Keyboard shortcuts for the player. Click a key, then press the new one. Backspace removes a shortcut, Escape cancels.</p>
+            </div>
+            <button type="button" id="keymap-reset" class="btn btn-ghost btn-sm">Reset to defaults</button>
+          </div>
+          <p id="keymap-note" class="help-text mono-sm" aria-live="polite"></p>
+          <div id="keymap-list" class="keymap-list"></div>
+          <p class="help-text">In Settings, the arrow and page keys used for volume and playlists scroll the page as usual.</p>
         </div>
 
         <!-- History (every user) -->
@@ -642,11 +680,7 @@ $basePath = App::basePath();
           <button type="button" id="p-lidarr" class="btn btn-ghost btn-icon lidarr-btn admin-only hidden" title="Add artist to Lidarr" aria-label="Add artist to Lidarr" disabled><svg class="ico-add" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/></svg><svg class="ico-done" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 12.2l2.4 2.4 4.6-4.8"/></svg></button>
           <button type="button" id="p-ban" class="btn btn-ghost btn-icon ban-btn" title="Blacklist" aria-label="Blacklist this track" aria-haspopup="dialog" disabled><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/></svg></button>
           <span id="p-time" class="mono-xs muted">0:00 / 0:00</span>
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M11 5 6 9H3v6h3l5 4V5z" fill="currentColor"/>
-            <path d="M15.5 8.5a5 5 0 0 1 0 7"/>
-            <path d="M18.5 5.5a9 9 0 0 1 0 13"/>
-          </svg>
+          <button type="button" id="p-mute" class="mute-btn" title="Mute" aria-label="Mute" aria-pressed="false"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5z" fill="currentColor"/><g class="ico-sound"><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></g><path class="ico-muted" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
           <input type="range" id="p-volume" min="0" max="100" value="85" aria-label="Volume" class="volume-slider">
         </div>
       </div>

@@ -169,6 +169,8 @@ final class Schema
         }
 
         self::migratePlaylistHistory($pdo, $isSqlite);
+        // The user's own keyboard shortcuts (action => key); NULL = the defaults.
+        self::ensureColumn($pdo, $isSqlite, 'users', 'keymap_json', $textType . ' NULL');
         self::ensureColumn($pdo, $isSqlite, 'playlist_tracks', 'alt_sources', $textType . ' NULL');
         // Year of the album the track is on (from Deezer), shown beside the album name.
         self::ensureColumn($pdo, $isSqlite, 'playlist_tracks', 'release_year', 'INT NULL');

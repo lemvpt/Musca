@@ -1,5 +1,14 @@
 # Changelog
 
+## 2027-01-01 (v1.22.0)
+
+### New
+- **Shuffle:** a page with an endless queue of 20 songs drawn from all playlists, opened from the new header icon. Songs that end, or that you skip, remove or ban, are replaced at the bottom. **Reshuffle** replaces the whole queue.
+- The first song of the shuffle is a large row with its cover, details and the favourite, add and ban buttons. When the song changes it rolls up like a blind while the next one opens into place.
+- **Keyboard shortcuts** for volume, mute, moving between playlists, banning the artist and adding the artist to Lidarr, next to the existing play / pause, previous and next.
+- **Settings › Keymap:** change or remove any shortcut. Each user has their own.
+- The speaker icon in the player mutes and unmutes.
+
 ## 2026-12-27 (v1.21.3)
 
 ### Fixed

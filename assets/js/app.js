@@ -127,6 +127,7 @@
     more: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5.5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="18.5" r="1.7"/></svg>',
     shuffle: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>',
     trash: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l.9 12.2a1.5 1.5 0 0 0 1.5 1.3h6.2a1.5 1.5 0 0 0 1.5-1.3L17.5 7"/><path d="M10.25 11v5.5M13.75 11v5.5"/></svg>',
+    remove: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>',
     open: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>',
   };
 
@@ -150,6 +151,7 @@
   function playerNotice(msg, { sticky = false } = {}) {
     showNotice('pl-note', msg);
     showNotice('fav-note', msg);
+    showNotice('shuf-note', msg);
     if (!isPhone()) return;
     let el = document.getElementById('toast');
     if (!el) {
@@ -169,12 +171,13 @@
   // --- Bootstrap & Auth ---
   async function boot() {
     window.MuscaPlayer.init();
-    window.MuscaPlayer.onTrackChange((idx) => {
+    window.MuscaPlayer.onTrackChange((idx, track, auto) => {
+      shufTrackChanged(track, auto);
       highlightPlayingRow(idx);
       updateLidarrButtons();
       updateFavButtons();
     });
-    window.MuscaPlayer.onPlayState(() => updateRowToggles());
+    window.MuscaPlayer.onPlayState(() => { updateRowToggles(); updateShufCard(); });
     window.MuscaPlayer.onResolveNeeded(async (track) => {
       if (track.fav_id) {
         const res = await api('api/favourites.php?action=resolve', { method: 'POST', body: { id: track.fav_id } });
@@ -202,6 +205,8 @@
     initRowMenu();
     initFavourites();
     initLidarrButtons();
+    initShuffle();
+    initKeymap();
     window.MuscaPlayer.onRefused(() => {
       playerNotice("YouTube refused to play here (error 153): it couldn't tell which site is asking. Reload the page and try again.", { sticky: true });
     });
@@ -271,6 +276,7 @@
     loadLidarrState();
     loadSeedBans();
     loadFavourites();
+    loadKeymap();
 
     // Back from Google sign-in (?yt=...): open Services › Youtube and say how it went.
     const ytResult = new URLSearchParams(window.location.search).get('yt');
@@ -334,11 +340,24 @@
       favBtn.title = label;
     }
 
+    // Same for the shuffle icon.
+    const shufBtn = document.getElementById('nav-shuffle');
+    if (shufBtn) {
+      const inShuffle = route === 'shuffle';
+      shufBtn.dataset.route = inShuffle ? 'playlist' : 'shuffle';
+      shufBtn.classList.remove('active');
+      shufBtn.classList.toggle('is-on', inShuffle);
+      const label = inShuffle ? 'Back to playlist' : 'Shuffle';
+      shufBtn.setAttribute('aria-label', label);
+      shufBtn.title = label;
+    }
+
     if (opts.skipLoad) return;
 
     if (route === 'playlist') loadPlaylist();
     if (route === 'settings') loadSettings();
     if (route === 'favourites') loadFavourites();
+    if (route === 'shuffle') loadShuffle();
   }
 
   function bindGlobalEvents() {
@@ -497,6 +516,7 @@
    */
   function renderPlaylistSelect(playlists, currentId) {
     const list = playlists || [];
+    appState.playlists = list;
     const menu = document.getElementById('pl-picker-menu');
     const label = document.getElementById('pl-picker-label');
     const current = list.find((p) => Number(p.id) === Number(currentId)) || list[0];
@@ -549,7 +569,8 @@
 
     btn.addEventListener('click', () => (menu.classList.contains('hidden') ? open() : close(false)));
     btn.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); open(); }
+      // Only when reached with the keyboard: after a click the arrows are volume shortcuts.
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && btn.matches(':focus-visible')) { e.preventDefault(); open(); }
     });
     menu.addEventListener('click', (e) => {
       const li = e.target.closest('[role="option"]');
@@ -753,11 +774,14 @@
     }
   }
 
+  let playlistLoads = 0;
   async function loadPlaylist(playlistId = 0) {
     // Keep the generation progress line while a generation is running.
     if (!appState.isGenerating) showNotice('pl-note', '');
     const qs = playlistId ? `&id=${encodeURIComponent(playlistId)}` : '';
+    const seq = ++playlistLoads;
     const { data } = await api(`api/playlist.php?action=today${qs}`);
+    if (seq !== playlistLoads) return; // another playlist was asked for meanwhile
     if (!data.ok) {
       showNotice('pl-note', data.error || 'Failed to load playlist.');
       return;
@@ -831,6 +855,7 @@
   }
 
   // --- Blacklist popover (player bar and Now Playing sheet) ---
+  let openBanPopover = () => {};
   function initBanPopover() {
     const pop = document.getElementById('ban-pop');
     if (!pop) return;
@@ -844,8 +869,8 @@
       track = null;
     };
 
-    const open = (btn) => {
-      track = window.MuscaPlayer.getCurrentTrack();
+    const open = (btn, t) => {
+      track = t;
       if (!track) return;
       anchor = btn;
       document.getElementById('ban-pop-title').textContent = track.title || '';
@@ -862,10 +887,14 @@
       if (!btn) return;
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (anchor === btn) close();
-        else open(btn);
+        openBanPopover(btn, window.MuscaPlayer.getCurrentTrack());
       });
     });
+    openBanPopover = (btn, t) => {
+      if (anchor === btn) { close(); return; }
+      close();
+      open(btn, t);
+    };
 
     pop.querySelectorAll('[data-ban-scope]').forEach((b) => {
       b.addEventListener('click', () => {
@@ -909,6 +938,7 @@
     ids.add(Number(t.id));
     (appState.playlist?.tracks || []).forEach((x) => { if (ids.has(Number(x.id))) x.play_state = 'blocked'; });
     window.MuscaPlayer.blockTracks([...ids]);
+    shufPurge(ids, t, scope);
     if (appState.playlist) renderPlaylistTracks(visibleTracks(appState.playlist));
     const yt = data.youtube || {};
     // A playlist that was busy being sent is pruned from here once the send lets go.
@@ -973,17 +1003,19 @@
   /** Heart buttons in the player bar and the Now Playing sheet follow the playing song. */
   function updateFavButtons() {
     const cur = window.MuscaPlayer.getCurrentTrack();
-    const on = isFavourite(cur);
-    ['p-fav', 'np-fav'].forEach((id) => {
-      const btn = document.getElementById(id);
-      if (!btn) return;
-      btn.disabled = !cur;
-      btn.classList.toggle('is-on', on);
-      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-      const label = on ? 'Remove from favourites' : 'Add to favourites';
-      btn.setAttribute('aria-label', label);
-      if (btn.id === 'p-fav') btn.title = label;
-    });
+    ['p-fav', 'np-fav'].forEach((id) => paintFavButton(document.getElementById(id), cur));
+    updateShufCard();
+  }
+
+  function paintFavButton(btn, t) {
+    if (!btn) return;
+    const on = isFavourite(t);
+    btn.disabled = !t;
+    btn.classList.toggle('is-on', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    const label = on ? 'Remove from favourites' : 'Add to favourites';
+    btn.setAttribute('aria-label', label);
+    if (btn.id !== 'np-fav') btn.title = label;
   }
 
   const byText = (x, y) => normalizeName(x).localeCompare(normalizeName(y), undefined, { numeric: true });
@@ -1127,6 +1159,665 @@
     });
   }
 
+  // --- Shuffle: an endless queue of 20 songs from all playlists ---
+  // items[0] is the large row: the song playing, or the first in line. Songs that leave the queue
+  // (ended, skipped, removed, banned) are replaced at the bottom from a small reserve, so the new
+  // row is there at once and can move in step with the others.
+  const SHUF_SIZE = 20;
+  const SHUF_RESERVE = 10;
+  const shuf = {
+    items: [], reserve: [], history: [], recent: [], total: 0,
+    loaded: false, drawing: false, gen: 0, playedId: 0, back: false,
+    rows: new Map(), anims: [], ghosts: [], animToken: 0, lastMove: 0,
+  };
+  const shufQueued = () => appState.queuePlaylistId === 'shuffle';
+  /** The large row is the song in the player (playing or paused). */
+  const shufIsCurrent = () => shufQueued() && !!shuf.items[0] && currentTrackId() === Number(shuf.items[0].id);
+
+  function shufTake() {
+    const have = new Set(shuf.items.map((t) => Number(t.id)));
+    while (shuf.items.length < SHUF_SIZE && shuf.reserve.length) {
+      const t = shuf.reserve.shift();
+      if (!have.has(Number(t.id))) shuf.items.push(t);
+    }
+  }
+
+  /** Top the queue up to 20 now, and the reserve behind it in the background. */
+  async function shufFill() {
+    shufTake();
+    if (shuf.drawing || shuf.reserve.length > SHUF_RESERVE / 2) return;
+    const gen = shuf.gen;
+    shuf.drawing = true;
+    try {
+      const { data } = await api('api/shuffle.php?action=draw', {
+        method: 'POST',
+        body: {
+          count: SHUF_SIZE - shuf.items.length + SHUF_RESERVE - shuf.reserve.length,
+          queued: [...shuf.items, ...shuf.reserve].map((t) => t.id),
+          recent: shuf.recent,
+        },
+      });
+      if (gen !== shuf.gen) return; // reshuffled meanwhile
+      if (!data.ok) { playerNotice(data.error || 'Could not load songs to shuffle.'); return; }
+      shuf.total = Number(data.total) || 0;
+      shuf.loaded = true;
+      const have = new Set([...shuf.items, ...shuf.reserve].map((t) => Number(t.id)));
+      shuf.reserve.push(...(data.tracks || []).filter((t) => !have.has(Number(t.id))));
+      const before = shuf.items.length;
+      shufTake();
+      if (shuf.items.length !== before) {
+        shufSync();
+        renderShuffle({ added: true });
+      } else {
+        renderShuffleHead();
+      }
+    } catch (_) {
+      if (gen === shuf.gen) playerNotice('Could not load songs to shuffle. Check the connection.');
+    } finally {
+      if (gen === shuf.gen) shuf.drawing = false;
+    }
+  }
+
+  /** Give the player the queue as it is now; the song being played keeps playing. */
+  function shufSync() {
+    if (shufQueued()) window.MuscaPlayer.setQueue(shuf.items);
+  }
+
+  function shufRemember(tracks) {
+    shuf.recent = [...shuf.recent, ...tracks.map((t) => Number(t.id))].slice(-100);
+  }
+
+  async function loadShuffle() {
+    showNotice('shuf-note', '');
+    renderShuffle();
+    if (!shuf.items.length) await shufFill();
+    // Nothing chosen yet: the player's play button starts the shuffle from this page.
+    if (appState.route === 'shuffle' && !window.MuscaPlayer.getCurrentTrack() && shuf.items.length) {
+      appState.queuePlaylistId = 'shuffle';
+      shufSync();
+    }
+  }
+
+  function shufPlay(k) {
+    if (!shuf.items[k]) return;
+    if (k === 0 && shufIsCurrent()) { window.MuscaPlayer.togglePlay(); return; }
+    appState.queuePlaylistId = 'shuffle';
+    shufSync();
+    window.MuscaPlayer.playAt(k);
+    const list = document.getElementById('shuf-list');
+    if (k > 0 && list.getBoundingClientRect().top < 0) {
+      window.scrollTo({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' });
+    }
+  }
+
+  /** The player started a song: it goes to the top, and what was before it leaves the queue. */
+  function shufTrackChanged(track, auto) {
+    if (!shufQueued()) { renderShuffle(); return; }
+    const k = shuf.items.findIndex((t) => Number(t.id) === Number(track.id));
+    if (k < 0) return;
+    if (shuf.items[k] !== track) Object.assign(shuf.items[k], track); // a source was just found for it
+    const back = shuf.back;
+    shuf.back = false;
+    if (k > 0) {
+      const gone = shuf.items.splice(0, k);
+      if (Number(gone[0].id) === shuf.playedId && !isUnplayable(gone[0])) {
+        shuf.history = [...shuf.history, gone[0]].slice(-50);
+      }
+      shufRemember(gone);
+      shuf.items = shuf.items.filter((t, i) => i === 0 || !isUnplayable(t));
+      shufFill();
+      shufSync();
+    }
+    shuf.playedId = Number(track.id);
+    renderShuffle(back ? { shift: -1 } : { shift: k, auto });
+  }
+
+  /** Previous: the last song played comes back to the top, and the bottom one waits in the reserve. */
+  function shufPrev() {
+    if (!shufQueued() || !window.MuscaPlayer.getCurrentTrack()) return false;
+    const t = shuf.history.pop();
+    if (!t) { window.MuscaPlayer.restart(); return true; }
+    shuf.items = [t, ...shuf.items.filter((x) => Number(x.id) !== Number(t.id))];
+    shuf.reserve = shuf.reserve.filter((x) => Number(x.id) !== Number(t.id));
+    shuf.reserve.unshift(...shuf.items.splice(SHUF_SIZE));
+    shuf.back = true;
+    shufSync();
+    window.MuscaPlayer.playAt(0);
+    return true;
+  }
+
+  function shufRemove(id) {
+    const k = shuf.items.findIndex((t) => Number(t.id) === Number(id));
+    if (k < 1) return;
+    shufRemember(shuf.items.splice(k, 1));
+    shufFill();
+    shufSync();
+    renderShuffle({ removed: k });
+  }
+
+  async function reshuffle() {
+    const wasPlaying = shufIsCurrent() && window.MuscaPlayer.isPlaying();
+    shufRemember(shuf.items);
+    Object.assign(shuf, { items: [], reserve: [], history: [], playedId: 0, drawing: false, gen: shuf.gen + 1 });
+    const gen = shuf.gen;
+    document.getElementById('shuf-reshuffle').disabled = true;
+    await shufFill();
+    if (gen !== shuf.gen || !shuf.items.length) { renderShuffle(); return; }
+    if (shufQueued()) {
+      if (wasPlaying) {
+        shufSync();
+        window.MuscaPlayer.playAt(0);
+      } else {
+        window.MuscaPlayer.loadQueue(shuf.items);
+      }
+    }
+    renderShuffle();
+    updateFavButtons();
+    updateLidarrButtons();
+  }
+
+  /** A song was disabled or an artist banned somewhere: they leave the queue. */
+  function shufPurge(ids, t, scope) {
+    const hit = (x) => ids.has(Number(x.id)) || (scope === 'artist'
+      ? normalizeName(x.artist_name) === normalizeName(t.artist_name)
+      : favKey(x.artist_name, x.title) === favKey(t.artist_name, t.title));
+    shuf.reserve = shuf.reserve.filter((x) => !hit(x));
+    shuf.history = shuf.history.filter((x) => !hit(x));
+    if (!shuf.items.some(hit)) return;
+    shuf.items.forEach((x) => { if (hit(x)) x.play_state = 'blocked'; });
+    // The player may already be moving on to a song further down; then it becomes the top one itself.
+    const cur = shufQueued() ? currentTrackId() : 0;
+    const waiting = cur > 0 && shuf.items.findIndex((x) => Number(x.id) === cur) > 0;
+    const top = shuf.items[0];
+    shuf.items = shuf.items.filter((x, i) => !hit(x) || (waiting && i === 0));
+    shufFill();
+    shufSync();
+    renderShuffle(shuf.items[0] === top ? {} : { shift: 1 });
+  }
+
+  // Markup ------------------------------------------------------------------------------------------
+  function trackArt(t) {
+    let url = t.artwork_url || '';
+    if (!url && /^(ytmusic|youtube)$/.test(t.source_type || '') && t.source_id) {
+      url = `https://i.ytimg.com/vi/${encodeURIComponent(t.source_id)}/hqdefault.jpg`;
+    }
+    // YouTube's large thumbnails have black bars; the small one doesn't.
+    const bars = /ytimg\.com\/vi\/[^/]+\/(hq|sd)default/.test(url);
+    return { small: bars ? url.replace(/\/(hq|sd)default/, '/mqdefault') : url, large: url, bars };
+  }
+
+  const artImg = (url, cls = '') => (url ? `<img class="${cls}" src="${escapeHtml(url)}" alt="" decoding="async" draggable="false">` : '');
+
+  function shufRowNode(t) {
+    const row = document.createElement('div');
+    row.className = 'track-row shuf-row';
+    row.dataset.trackId = t.id;
+    row.setAttribute('role', 'listitem');
+    row.tabIndex = 0;
+    row.setAttribute('aria-label', `Play ${t.title} by ${t.artist_name}`);
+    row.innerHTML = `
+      <div class="track-idx"><span class="track-num"></span></div>
+      <div class="shuf-thumb">${artImg(trackArt(t).small)}</div>
+      <div class="track-main">
+        <div class="track-title">${escapeHtml(t.title)}</div>
+        <div class="track-artist">${trackSubline(t)}</div>
+      </div>
+      <div class="track-reason">${escapeHtml(t.recommendation_reason || '')}</div>
+      <div class="track-dur">${formatDuration(Number(t.duration_sec))}</div>
+      <div class="track-actions">${rowMoreButton()}<button type="button" class="btn btn-ghost btn-icon-sm shuf-remove" title="Remove from the queue" aria-label="Remove ${escapeHtml(t.title)} from the queue">${ICONS.remove}</button></div>`;
+    return row;
+  }
+
+  function shufCardNode(t) {
+    const art = trackArt(t);
+    const line = (label, value) => (value ? `<div class="shuf-line"><span>${label}</span>${escapeHtml(value)}</div>` : '');
+    const from = [Number(t.playlist_number) ? `Daily Discovery #${Number(t.playlist_number)}` : '', t.recommendation_reason || '']
+      .filter(Boolean).join(' · ');
+    const btn = (id, cls) => {
+      const svg = document.getElementById(id).innerHTML;
+      return `<button type="button" class="btn btn-ghost btn-icon ${cls}">${svg}</button>`;
+    };
+    const card = document.createElement('div');
+    card.className = 'shuf-card';
+    card.dataset.trackId = t.id;
+    card.setAttribute('role', 'listitem');
+    card.innerHTML = `
+      <div class="shuf-art">${artImg(art.small)}${art.large !== art.small ? artImg(art.large, `shuf-art-lg${art.bars ? ' is-letterboxed' : ''}`) : ''}
+        <button type="button" class="shuf-toggle"></button>
+      </div>
+      <div class="shuf-info">
+        <div class="shuf-title">${escapeHtml(t.title)}</div>
+        <div class="shuf-artist">${escapeHtml(t.artist_name)}</div>
+        <div class="shuf-more">
+          ${line('Album', t.album_name)}
+          ${line('Year', Number(t.release_year) > 0 ? String(Number(t.release_year)) : '')}
+          ${line('Length', Number(t.duration_sec) > 0 ? formatDuration(Number(t.duration_sec)) : '')}
+          ${line('From', from)}
+        </div>
+      </div>
+      <div class="shuf-actions">${btn('p-fav', 'fav-btn')}${btn('p-lidarr', 'lidarr-btn admin-only')}${btn('p-ban', 'ban-btn')}</div>`;
+    const lg = card.querySelector('.shuf-art-lg');
+    if (lg) {
+      const show = () => lg.classList.add('is-in');
+      if (lg.complete && lg.naturalWidth) show();
+      else lg.addEventListener('load', show, { once: true });
+    }
+    card.querySelector('.ban-btn').setAttribute('aria-haspopup', 'dialog');
+    return card;
+  }
+
+  /** Play state and button states of the large row. */
+  function updateShufCard() {
+    const t = shuf.items[0];
+    const card = document.querySelector('#shuf-list > .shuf-card:not(.shuf-ghost)');
+    if (!t || !card) return;
+    const current = shufIsCurrent();
+    const playing = current && window.MuscaPlayer.isPlaying();
+    card.classList.toggle('is-playing', current);
+    card.classList.toggle('is-paused', !playing);
+    const toggle = card.querySelector('.shuf-toggle');
+    const want = playing ? 'pause' : 'play';
+    if (toggle.dataset.icon !== want) {
+      toggle.dataset.icon = want;
+      toggle.innerHTML = ICONS[want];
+      toggle.title = playing ? 'Pause' : 'Play';
+      toggle.setAttribute('aria-label', `${toggle.title} ${t.title}`);
+    }
+    paintFavButton(card.querySelector('.fav-btn'), t);
+    paintLidarrButton(card.querySelector('.lidarr-btn'), t.artist_name || '');
+    const ban = card.querySelector('.ban-btn');
+    ban.title = 'Blacklist';
+    ban.setAttribute('aria-label', 'Blacklist this track');
+  }
+
+  function renderShuffleHead() {
+    const sec = shuf.items.reduce((sum, t) => sum + Math.max(0, Number(t.duration_sec) || 0), 0);
+    const mins = Math.round(sec / 60);
+    const run = [Math.floor(mins / 60), mins % 60].map((n) => String(n).padStart(2, '0')).join(':');
+    document.getElementById('shuf-sub').innerHTML = shuf.items.length
+      ? `${run}<span class="pl-sub-sep" aria-hidden="true">|</span>${shuf.items.length} of ${shuf.total} songs from all playlists` : '';
+    document.getElementById('shuf-empty').classList.toggle('hidden', !shuf.loaded || shuf.items.length > 0);
+    document.getElementById('shuf-play').disabled = !shuf.items.length;
+    document.getElementById('shuf-reshuffle').disabled = !shuf.items.length;
+  }
+
+  // Motion ------------------------------------------------------------------------------------------
+  // One event, one clock: every part below shares the same duration and curve, so the edge of the
+  // blind, the growing row under it and the rows behind stay glued together on every frame.
+  const SHUF_EASE = 'cubic-bezier(0.77, 0, 0.175, 1)';
+  const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /** Jump to the end of whatever is moving, so a new change always starts from a settled list. */
+  function shufSettle() {
+    shuf.animToken++;
+    shuf.anims.forEach((a) => a.cancel());
+    shuf.ghosts.forEach((g) => g.remove());
+    shuf.anims = [];
+    shuf.ghosts = [];
+    document.getElementById('shuf-list').classList.remove('is-moving');
+  }
+
+  function renderShuffle(move = {}) {
+    renderShuffleHead();
+    const list = document.getElementById('shuf-list');
+    shufSettle();
+
+    // Skipping quickly: the songs just change, only a single change is animated.
+    const now = performance.now();
+    const moving = !!(move.shift || move.removed);
+    const rushed = moving && now - shuf.lastMove < 450;
+    if (moving) shuf.lastMove = now;
+    const visible = appState.route === 'shuffle' && !document.hidden;
+    const animate = visible && !rushed && list.childElementCount > 0 && (moving || move.added);
+
+    // Where things are now.
+    const oldCard = list.querySelector('.shuf-card');
+    const oldRows = [...list.querySelectorAll('.shuf-row')];
+    const base = list.getBoundingClientRect();
+    const place = (el, from) => {
+      const r = el.getBoundingClientRect();
+      return { x: r.left - from.left, y: r.top - from.top, w: r.width, h: r.height };
+    };
+    const top = shuf.items[0];
+    const cardChanges = !top || !oldCard || Number(oldCard.dataset.trackId) !== Number(top.id);
+    const source = top && cardChanges ? shuf.rows.get(Number(top.id)) : null;
+    let from = null;
+    if (animate && move.shift > 0 && oldCard && source && source.isConnected) {
+      const r = source.getBoundingClientRect();
+      from = {
+        H: oldCard.offsetHeight, h: source.offsetHeight, y: r.top - base.top,
+        art: place(source.querySelector('.shuf-thumb'), r),
+        title: place(source.querySelector('.track-title'), r),
+        artist: place(source.querySelector('.track-artist'), r),
+      };
+    }
+    const oldTops = new Map(oldRows.map((r) => [r, r.offsetTop]));
+
+    // The list as it is now; rows that stay keep their elements.
+    const nodes = [];
+    const rows = new Map();
+    if (top) nodes.push(cardChanges ? shufCardNode(top) : oldCard);
+    shuf.items.slice(1).forEach((t, i) => {
+      const id = Number(t.id);
+      const row = shuf.rows.get(id) || shufRowNode(t);
+      row.dataset.trackIdx = i + 1;
+      row.querySelector('.track-num').textContent = String(i + 2).padStart(2, '0');
+      rows.set(id, row);
+      nodes.push(row);
+    });
+    shuf.rows = rows;
+    const focused = document.activeElement;
+    list.replaceChildren(...nodes);
+    if (focused && focused !== document.activeElement && list.contains(focused)) focused.focus({ preventScroll: true });
+    updateShufCard();
+    if (!animate) return;
+
+    const fresh = nodes.filter((n) => n.classList.contains('shuf-row') && !oldTops.has(n));
+    if (reducedMotion()) {
+      // Nothing travels: what is new just fades in.
+      const shown = cardChanges && nodes[0] ? [nodes[0], ...fresh] : fresh;
+      shuf.anims = shown.map((n) => n.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' }));
+      return;
+    }
+
+    const card = nodes[0];
+    const dur = move.auto ? 640 : 440;
+    const anims = [];
+    const run = (el, frames, opts = {}) => {
+      const a = el.animate(frames, { duration: dur, easing: SHUF_EASE, fill: 'both', ...opts });
+      anims.push(a);
+      return a;
+    };
+    const ghost = (el, y, z) => {
+      el.classList.add('shuf-ghost');
+      el.setAttribute('aria-hidden', 'true');
+      el.inert = true;
+      el.style.cssText = `top:${y}px;z-index:${z}`;
+      list.append(el);
+      shuf.ghosts.push(el);
+      return el;
+    };
+    const roller = (a, b, H) => {
+      const el = document.createElement('div');
+      el.className = 'shuf-roller';
+      ghost(el, 0, 5);
+      run(el, [{ transform: `translateY(${a * H - 14}px)` }, { transform: `translateY(${b * H - 14}px)` }]);
+      run(el, [{ opacity: 0 }, { opacity: 1, offset: 0.2 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }], { easing: 'linear' });
+    };
+    const slide = (el, dy) => run(el, [{ transform: `translateY(${dy}px)` }, { transform: 'none' }]);
+
+    list.classList.add('is-moving');
+
+    if (from) {
+      // The rows move up by as many rows as left the queue.
+      const { H, h } = from;
+      const rise = from.y - H + h;
+      // Resting places in the new row, measured before anything starts moving.
+      const cardBox = card.getBoundingClientRect();
+      const ends = new Map(['.shuf-art', '.shuf-title', '.shuf-artist']
+        .map((sel) => [sel, place(card.querySelector(sel), cardBox)]));
+      // Lead: the old large row rolls up like a blind...
+      const old = ghost(oldCard, 0, 2);
+      run(old, [{ clipPath: 'inset(0 0 0 0)' }, { clipPath: 'inset(0 0 100% 0)' }]);
+      roller(1, 0, H);
+      // ...while the next one opens upwards right behind it, from its own row to the full size.
+      card.style.zIndex = 3;
+      run(card, [
+        { transform: `translateY(${rise}px)`, clipPath: `inset(${H - h}px 0 0 0)` },
+        { transform: 'none', clipPath: 'inset(0 0 0 0)' },
+      ]);
+      const look = getComputedStyle(card);
+      run(card, [
+        { backgroundColor: '#080808', borderBottomColor: '#222222' },
+        { backgroundColor: look.backgroundColor, borderBottomColor: look.borderBottomColor },
+      ]);
+      // Cover, title and artist travel from their place in the small row, growing on the way.
+      const morph = (sel, src, scaleOf) => {
+        const el = card.querySelector(sel);
+        const end = ends.get(sel);
+        const scale = scaleOf(el, end);
+        const y = H - h + src.y - end.y + (src.h - end.h * scale) / 2;
+        run(el, [{ transform: `translate(${src.x - end.x}px, ${y}px) scale(${scale})` }, { transform: 'none' }]);
+        return el;
+      };
+      const fontRatio = (px) => (el) => px / parseFloat(getComputedStyle(el).fontSize);
+      morph('.shuf-art', from.art, (el, end) => from.art.w / end.w);
+      const title = morph('.shuf-title', from.title, fontRatio(14));
+      const artist = morph('.shuf-artist', from.artist, fontRatio(12));
+      run(title, [{ color: '#f2f2f2' }, { color: getComputedStyle(title).color }]);
+      run(artist, [{ color: '#8a8a8a' }, { color: getComputedStyle(artist).color }]);
+      // Decoration only fades: the extra lines and buttons, once there is room for them.
+      card.querySelectorAll('.shuf-more, .shuf-actions, .shuf-toggle').forEach((el) => {
+        run(el, [{ opacity: 0 }, {}], { delay: dur * 0.5, duration: dur * 0.5, easing: 'ease-out', fill: 'backwards' });
+      });
+      // What only the small row had (number, length, buttons) goes at once.
+      ghost(source, from.y, 4).classList.add('shuf-ghost-rest');
+      run(source, [{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: 'ease-out' });
+      // Skipped rows are wiped over by the opening row.
+      oldRows.forEach((r) => {
+        if (r === source || r.isConnected) return;
+        const y = oldTops.get(r);
+        run(ghost(r, y, 1), [{ transform: 'none' }, { transform: `translateY(${-Math.min(y, rise + H - h)}px)` }]);
+      });
+      nodes.slice(1).forEach((n) => slide(n, rise));
+    } else if (move.shift === -1 && oldCard && cardChanges) {
+      // Previous: the same movement played backwards.
+      const H = oldCard.offsetHeight || card.offsetHeight;
+      const h = nodes[1] ? nodes[1].offsetHeight : 0;
+      card.style.zIndex = 3;
+      run(card, [{ clipPath: 'inset(0 0 100% 0)' }, { clipPath: 'inset(0 0 0 0)' }]);
+      roller(0, 1, card.offsetHeight);
+      const old = ghost(oldCard, 0, 2);
+      run(old, [
+        { transform: 'none', clipPath: 'inset(0 0 0 0)' },
+        { transform: `translateY(${h}px)`, clipPath: `inset(${Math.max(0, card.offsetHeight - h)}px 0 0 0)` },
+      ]);
+      run(old, [{ opacity: 1 }, { opacity: 0 }], { delay: dur * 0.5, duration: dur * 0.5, easing: 'ease-out' });
+      nodes.slice(1).forEach((n) => slide(n, -h));
+      if (!H) shufSettle();
+    } else if (move.removed) {
+      const gone = oldRows.find((r) => !r.isConnected);
+      const h = gone ? oldRows.length && nodes[1] ? nodes[1].offsetHeight : 0 : 0;
+      if (gone) {
+        ghost(gone, oldTops.get(gone), 0);
+        run(gone, [{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: 'ease-out' });
+      }
+      nodes.slice(Math.max(1, move.removed)).forEach((n) => slide(n, h)
+        .effect.updateTiming({ duration: 260, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' }));
+    }
+    // New at the bottom.
+    fresh.forEach((n) => run(n, [{ opacity: 0 }, { opacity: 1 }], { easing: 'ease-out', duration: move.removed ? 260 : dur }));
+
+    shuf.anims = anims;
+    const token = shuf.animToken;
+    Promise.allSettled(anims.map((a) => a.finished)).then(() => {
+      if (token !== shuf.animToken) return;
+      shufSettle();
+      if (card) card.style.zIndex = '';
+    });
+  }
+
+  function initShuffle() {
+    const list = document.getElementById('shuf-list');
+    window.MuscaPlayer.onPrev(shufPrev);
+    document.getElementById('shuf-play').addEventListener('click', () => {
+      if (!(shufIsCurrent() && window.MuscaPlayer.isPlaying())) shufPlay(0);
+    });
+    document.getElementById('shuf-reshuffle').addEventListener('click', reshuffle);
+    list.addEventListener('click', (e) => {
+      const row = e.target.closest('.shuf-row');
+      if (row) {
+        if (e.target.closest('.shuf-remove')) {
+          const k = Number(row.dataset.trackIdx);
+          const byKey = e.detail === 0;
+          shufRemove(row.dataset.trackId);
+          if (byKey) list.querySelector(`.shuf-row[data-track-idx="${k}"] .shuf-remove`)?.focus();
+        } else if (!e.target.closest('a, button')) {
+          shufPlay(Number(row.dataset.trackIdx));
+        }
+        return;
+      }
+      if (!e.target.closest('.shuf-card')) return;
+      const t = shuf.items[0];
+      const btn = e.target.closest('button');
+      if (!btn || btn.classList.contains('shuf-toggle')) shufPlay(0);
+      else if (btn.classList.contains('fav-btn')) toggleFavourite(t);
+      else if (btn.classList.contains('lidarr-btn')) addArtistToLidarr(t.artist_name);
+      else if (btn.classList.contains('ban-btn')) openBanPopover(btn, t);
+    });
+    list.addEventListener('keydown', (e) => {
+      if (!e.target.classList.contains('shuf-row') || (e.key !== 'Enter' && e.key !== ' ')) return;
+      e.preventDefault();
+      shufPlay(Number(e.target.dataset.trackIdx));
+    });
+  }
+
+  // --- Keyboard shortcuts ---
+  const KEY_ACTIONS = [
+    ['playpause', 'Play / pause', ' ', () => window.MuscaPlayer.togglePlay()],
+    ['next', 'Next song', 'ArrowRight', () => window.MuscaPlayer.next()],
+    ['prev', 'Previous song', 'ArrowLeft', () => window.MuscaPlayer.prev()],
+    ['vol_up', 'Volume up', 'ArrowUp', () => window.MuscaPlayer.setVolume(window.MuscaPlayer.getVolume() + 5)],
+    ['vol_down', 'Volume down', 'ArrowDown', () => window.MuscaPlayer.setVolume(window.MuscaPlayer.getVolume() - 5)],
+    ['mute', 'Mute / unmute', 'm', () => window.MuscaPlayer.toggleMute()],
+    ['pl_newer', 'Newer playlist', 'PageUp', () => stepPlaylist(-1)],
+    ['pl_older', 'Older playlist', 'PageDown', () => stepPlaylist(1)],
+    ['ban', 'Ban the artist playing', 'b', () => {
+      const t = window.MuscaPlayer.getCurrentTrack();
+      if (t) banTrack(t, 'artist');
+      else playerNotice('Play a song first, then ban its artist.');
+    }],
+    ['add', 'Add the artist playing to Lidarr', '+', () => {
+      const t = window.MuscaPlayer.getCurrentTrack();
+      if (!t) playerNotice('Play a song first, then add its artist.');
+      else if (!lidarrState.configured) playerNotice('Lidarr is not connected, so the artist was not added.');
+      else if (lidarrState.artists.has(normName(t.artist_name))) playerNotice(`${t.artist_name} is already in Lidarr.`);
+      else addArtistToLidarr(t.artist_name);
+    }],
+  ];
+  const SCROLL_KEYS = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'];
+  const keymap = { custom: {}, capture: null };
+  const keyOf = (name) => keymap.custom[name] ?? KEY_ACTIONS.find((a) => a[0] === name)[2];
+  const normKey = (e) => (e.key.length === 1 ? e.key.toLowerCase() : e.key);
+  const KEY_LABELS = {
+    ' ': 'Space', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', PageUp: 'Page Up', PageDown: 'Page Down', '': 'None',
+  };
+  const keyLabel = (k) => KEY_LABELS[k] ?? (k.length === 1 ? k.toUpperCase() : k);
+
+  /** Page Up / Page Down go through the playlists in the order of the dropdown (newest first). */
+  function stepPlaylist(dir) {
+    const list = appState.playlists || [];
+    if (appState.route !== 'playlist') { navigate('playlist', { skipLoad: !!appState.playlist }); return; }
+    const i = list.findIndex((p) => Number(p.id) === Number(appState.pickerCurrent));
+    const to = list[i + dir];
+    if (i < 0 || !to) return;
+    appState.pickerCurrent = Number(to.id);
+    document.getElementById('pl-picker-label').innerHTML = `<b>${escapeHtml(playlistNumber(to) || '#')}</b>`;
+    window.scrollTo(0, 0);
+    loadPlaylist(Number(to.id));
+  }
+
+  function onShortcut(e) {
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || keymap.capture || !appState.user) return;
+    const key = normKey(e);
+    const action = KEY_ACTIONS.find((a) => keyOf(a[0]) === key);
+    if (!action) return;
+    // A letter, digit or sign may need Shift; the named keys (arrows, Space...) are used plain.
+    if (e.shiftKey && (key.length > 1 || key === ' ')) return;
+    const t = e.target.closest ? e.target : null;
+    // Typing, dropdowns, menus, dialogs and tabs keep their keys.
+    if (t?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="dialog"], [role="menu"], [role="listbox"]')) return;
+    if (document.body.classList.contains('np-open')) return;
+    if (key.startsWith('Arrow') && t?.closest('[role="tab"]')) return;
+    if (document.getElementById('embed-drawer').contains(t)) return;
+    if (appState.route === 'settings' && SCROLL_KEYS.includes(key)) return;
+    // A button or link reached with the keyboard keeps Space and Enter; one that was only clicked doesn't.
+    const control = t?.closest('button, a');
+    if ((key === ' ' || key === 'Enter') && control) {
+      if (control.matches(':focus-visible')) return;
+      control.blur();
+    }
+    e.preventDefault();
+    if (e.repeat && !action[0].startsWith('vol_')) return; // holding a key down only repeats the volume
+    action[3]();
+  }
+
+  async function loadKeymap() {
+    const { data } = await api('api/auth.php?action=keymap');
+    keymap.custom = {};
+    if (data.ok) {
+      KEY_ACTIONS.forEach(([name]) => {
+        if (typeof data.keymap?.[name] === 'string') keymap.custom[name] = data.keymap[name];
+      });
+    }
+    renderKeymap();
+  }
+
+  function renderKeymap() {
+    document.getElementById('keymap-list').innerHTML = KEY_ACTIONS.map(([name, label]) => {
+      const on = keymap.capture === name;
+      const key = keyOf(name);
+      return `<div class="keymap-row"><span>${label}</span><button type="button" class="key-cap${on ? ' is-capturing' : ''}${key ? '' : ' is-none'}" data-key-action="${name}" aria-label="${label}: ${on ? 'press a key' : escapeHtml(keyLabel(key))}">${on ? 'Press a key' : escapeHtml(keyLabel(key))}</button></div>`;
+    }).join('');
+    document.getElementById('keymap-reset').disabled = !Object.keys(keymap.custom).length;
+  }
+
+  async function saveKeymap(note) {
+    const { data } = await api('api/auth.php?action=keymap', { method: 'POST', body: { keymap: keymap.custom } });
+    document.getElementById('keymap-note').textContent = data.ok ? note : (data.error || 'Could not save the shortcuts.');
+  }
+
+  function assignKey(name, key) {
+    const label = (n) => KEY_ACTIONS.find((a) => a[0] === n)[1];
+    const set = (n, k) => {
+      if (k === KEY_ACTIONS.find((a) => a[0] === n)[2]) delete keymap.custom[n];
+      else keymap.custom[n] = k;
+    };
+    const other = key ? KEY_ACTIONS.find((a) => a[0] !== name && keyOf(a[0]) === key) : null;
+    if (other) set(other[0], '');
+    set(name, key);
+    saveKeymap(!key ? `Saved. ${label(name)} has no shortcut.`
+      : `Saved. ${label(name)}: ${keyLabel(key)}.${other ? ` ${label(other[0])} used that key and now has none.` : ''}`);
+  }
+
+  function initKeymap() {
+    document.addEventListener('keydown', onShortcut);
+    const list = document.getElementById('keymap-list');
+    const stop = (name) => {
+      keymap.capture = null;
+      renderKeymap();
+      if (name) list.querySelector(`[data-key-action="${name}"]`).focus();
+    };
+    list.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-key-action]');
+      if (!btn) return;
+      const name = btn.dataset.keyAction;
+      keymap.capture = keymap.capture === name ? null : name;
+      renderKeymap();
+      list.querySelector(`[data-key-action="${name}"]`).focus();
+    });
+    document.addEventListener('keydown', (e) => {
+      const name = keymap.capture;
+      if (!name || ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Dead', 'AltGraph'].includes(e.key)) return;
+      if (e.key === 'Tab') { stop(); return; }
+      if (e.ctrlKey || e.metaKey) return; // the browser's own shortcuts
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Backspace' || e.key === 'Delete') assignKey(name, '');
+      else if (e.key !== 'Escape') assignKey(name, normKey(e));
+      stop(name);
+    }, true);
+    document.addEventListener('pointerdown', (e) => {
+      if (keymap.capture && !e.target.closest('[data-key-action]')) stop();
+    });
+    document.getElementById('keymap-reset').addEventListener('click', () => {
+      keymap.custom = {};
+      renderKeymap();
+      saveKeymap('Saved. All shortcuts are back to the defaults.');
+    });
+    renderKeymap();
+  }
+
   // --- Row menu (•••): YouTube, Bandcamp, favourite, ban artist ---
   const rowMoreButton = () => `<button type="button" class="btn btn-ghost btn-icon-sm row-more" aria-haspopup="menu" aria-expanded="false" title="More" aria-label="More options">${ICONS.more}</button>`;
 
@@ -1136,7 +1827,8 @@
       const f = appState.favs.items.find((x) => x.id === Number(row.dataset.favId));
       return f ? favTrack(f) : null;
     }
-    return (appState.playlist?.tracks || []).find((t) => Number(t.id) === Number(row.dataset.trackId)) || null;
+    const own = row.closest('#shuf-list') ? shuf.items : (appState.playlist?.tracks || []);
+    return own.find((t) => Number(t.id) === Number(row.dataset.trackId)) || null;
   }
 
   function initRowMenu() {
@@ -1237,46 +1929,47 @@
     .replace(/[^\p{L}\p{N}\s]+/gu, ' ').replace(/\s+/gu, ' ').trim();
 
   function updateLidarrButtons() {
-    const track = window.MuscaPlayer.getCurrentTrack();
-    const artist = track?.artist_name || '';
+    const artist = window.MuscaPlayer.getCurrentTrack()?.artist_name || '';
+    ['p-lidarr', 'np-lidarr'].forEach((id) => paintLidarrButton(document.getElementById(id), artist));
+    updateShufCard();
+  }
+
+  function paintLidarrButton(btn, artist) {
+    if (!btn) return;
     const added = !!artist && lidarrState.artists.has(normName(artist));
-    ['p-lidarr', 'np-lidarr'].forEach((id) => {
-      const btn = document.getElementById(id);
-      if (!btn) return;
-      btn.classList.toggle('hidden', !lidarrState.configured);
-      btn.classList.toggle('is-added', added);
-      btn.classList.toggle('is-busy', lidarrState.busy);
-      btn.disabled = !artist || added || lidarrState.busy;
-      const label = added ? `${artist} is in Lidarr` : (artist ? `Add ${artist} to Lidarr` : 'Add artist to Lidarr');
-      btn.setAttribute('aria-label', label);
-      if (id === 'p-lidarr') btn.title = label;
-    });
+    btn.classList.toggle('hidden', !lidarrState.configured);
+    btn.classList.toggle('is-added', added);
+    btn.classList.toggle('is-busy', lidarrState.busy);
+    btn.disabled = !artist || added || lidarrState.busy;
+    const label = added ? `${artist} is in Lidarr` : (artist ? `Add ${artist} to Lidarr` : 'Add artist to Lidarr');
+    btn.setAttribute('aria-label', label);
+    if (btn.id !== 'np-lidarr') btn.title = label;
+  }
+
+  async function addArtistToLidarr(artist) {
+    if (!artist || lidarrState.busy) return;
+    lidarrState.busy = true;
+    updateLidarrButtons();
+    playerNotice(`Adding ${artist} to Lidarr...`, { sticky: true });
+    const { data } = await api('api/lidarr.php?action=add', { method: 'POST', body: { artist } });
+    lidarrState.busy = false;
+    if (data.ok) {
+      lidarrState.artists.add(normName(artist));
+      if (data.artist) lidarrState.artists.add(normName(data.artist));
+      playerNotice(data.already
+        ? `${data.artist || artist} is already in Lidarr.`
+        : `Added ${data.artist || artist} to Lidarr, monitored.`);
+    } else {
+      playerNotice(data.error || 'Could not add this artist to Lidarr.');
+    }
+    updateLidarrButtons();
   }
 
   function initLidarrButtons() {
     ['p-lidarr', 'np-lidarr'].forEach((id) => {
-      const btn = document.getElementById(id);
-      if (!btn) return;
-      btn.addEventListener('click', async (e) => {
+      document.getElementById(id)?.addEventListener('click', (e) => {
         e.stopPropagation();
-        const track = window.MuscaPlayer.getCurrentTrack();
-        const artist = track?.artist_name;
-        if (!artist || lidarrState.busy) return;
-        lidarrState.busy = true;
-        updateLidarrButtons();
-        playerNotice(`Adding ${artist} to Lidarr...`, { sticky: true });
-        const { data } = await api('api/lidarr.php?action=add', { method: 'POST', body: { artist } });
-        lidarrState.busy = false;
-        if (data.ok) {
-          lidarrState.artists.add(normName(artist));
-          if (data.artist) lidarrState.artists.add(normName(data.artist));
-          playerNotice(data.already
-            ? `${data.artist || artist} is already in Lidarr.`
-            : `Added ${data.artist || artist} to Lidarr, monitored.`);
-        } else {
-          playerNotice(data.error || 'Could not add this artist to Lidarr.');
-        }
-        updateLidarrButtons();
+        addArtistToLidarr(window.MuscaPlayer.getCurrentTrack()?.artist_name);
       });
     });
   }
@@ -2000,7 +2693,7 @@
   // --- Settings View ---
   const SETTINGS_FORM_TABS = ['jellyfin', 'youtube', 'lastfm', 'lidarr', 'discovery'];
   const SERVICE_TABS = ['jellyfin', 'youtube', 'lastfm', 'lidarr'];
-  const SETTINGS_PUBLIC_TABS = ['history', 'library', 'account'];
+  const SETTINGS_PUBLIC_TABS = ['history', 'library', 'keymap', 'account'];
 
   function showSettingsTab(name) {
     const isAdmin = appState.user?.role === 'admin';

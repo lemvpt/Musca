@@ -66,10 +66,14 @@ More screenshots are in the [`screenshots/`](screenshots/) folder.
 - Desktop player bar with a seek bar you can drag, volume, and album art that enlarges on hover.
 - Full-screen **Now Playing** screen on phones: swipe down to close, drag to seek. Large cover and buttons.
 - Switching playlists while one plays never interrupts it: the player keeps playing its own list.
-- **Keyboard (desktop):** <kbd>Space</kbd> plays and pauses, <kbd>←</kbd> / <kbd>→</kbd> go to the previous and next track.
+- **Keyboard (desktop):** <kbd>Space</kbd> plays and pauses, <kbd>←</kbd> / <kbd>→</kbd> go to the previous and next track, <kbd>↑</kbd> / <kbd>↓</kbd> change the volume, <kbd>M</kbd> mutes, <kbd>Page Up</kbd> / <kbd>Page Down</kbd> move between playlists, <kbd>B</kbd> bans the artist and <kbd>+</kbd> adds the artist to Lidarr. Change them in **Settings › Keymap**.
 - **System media controls:** the browser and the operating system show the track, artist and cover. Media keys and lock-screen controls work.
 - The playing row shows a play / pause button in place of its track number.
 - Songs that stop working are shown greyed out and skipped instead of being deleted.
+
+### Shuffle
+- The shuffle icon in the header opens an endless queue of 20 songs from all playlists. Songs that end, or that you skip, remove or ban, are replaced at the bottom.
+- The song playing is a large row with its cover, album, year, length and the playlist it came from. **Reshuffle** replaces the whole queue.
 
 ### Favourites
 - The heart in the player (and on the Now Playing screen) saves the playing song; the ••• menu on a song does the same. Each user has their own favourites.
@@ -239,7 +243,7 @@ Musca has **not** had a security review. It was written with an AI agent, so rea
   - Every signed-in Musca user can send playlists to the connected account.
   - YouTube's free API allowance is 10,000 units a day. Adding one song costs 50, so a 40-song playlist uses about 2,050.
 - **Admins choose where the server connects.** The Jellyfin, Lidarr and bridge URLs are fetched by the server itself, so an admin can make it contact any address, including ones on your internal network. Only give the admin role to people you trust.
-- **Shared data between users:** the blacklist, excluded seeds, playlists and history are shared by every account. Any user can blacklist a track, ban an artist or exclude a seed for everyone. Favourites are per user.
+- **Shared data between users:** the blacklist, excluded seeds, playlists and history are shared by every account. Any user can blacklist a track, ban an artist or exclude a seed for everyone. Favourites and keyboard shortcuts are per user.
 - **Staying signed in:** anyone who gets hold of a browser's Musca cookies is signed in as that user for up to 60 days. Signing out ends it for that browser; disabling or deleting a user ends it everywhere.
 - **Third parties see what you look up.** Artist and track names are sent to Deezer, ListenBrainz, MusicBrainz, Last.fm, YouTube, song.link (Odesli) and Spotify oEmbed, together with your server's IP address. Playback loads YouTube's and Spotify's embedded players in your browser, along with their cookies and tracking.
 - **Sign-in limit per IP address:** 5 failed sign-ins lock that IP address out for 5 minutes. Behind a proxy or CDN, check that PHP sees the visitors' real addresses. Otherwise everyone shares the limit.
@@ -249,7 +253,7 @@ Musca has **not** had a security review. It was written with an AI agent, so rea
 ## Project layout
 
 ```
-api/            JSON endpoints (auth, playlist, favourites, library, settings, diagnostics, lidarr, youtube)
+api/            JSON endpoints (auth, playlist, shuffle, favourites, library, settings, diagnostics, lidarr, youtube)
 app/            PHP classes: recommendation engine, source resolver, Jellyfin / Last.fm / Lidarr / YouTube clients, schema, crypto
 assets/         CSS, JavaScript (app.js, player.js) and icons
 config/         config.php: data folder, database, session and key settings

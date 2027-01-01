@@ -2445,3 +2445,408 @@ body.np-open {
     height: 34px;
   }
 }
+
+/* ---------- Mute button (player bar) ---------- */
+.mute-btn {
+  display: inline-flex;
+  padding: 4px;
+  margin: 0 -4px 0 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  cursor: pointer;
+}
+
+.mute-btn:hover svg,
+.mute-btn.is-muted svg {
+  color: var(--text);
+}
+
+.mute-btn:focus-visible {
+  outline: 2px solid var(--text);
+}
+
+.mute-btn .ico-muted,
+.mute-btn.is-muted .ico-sound {
+  display: none;
+}
+
+.mute-btn.is-muted .ico-muted {
+  display: inline;
+}
+
+/* ---------- Shuffle ---------- */
+.nav-shuffle.is-on {
+  color: var(--text);
+}
+
+#shuf-note {
+  margin-bottom: 0;
+}
+
+#shuf-empty {
+  margin-top: 16px;
+}
+
+.shuf-list {
+  position: relative;
+  --shuf-card: 180px; /* three rows */
+}
+
+.shuf-list.is-moving {
+  overflow: hidden;
+  overflow: clip;
+}
+
+/* The cover is no taller than the two lines of text beside it, so rows keep their height */
+.shuf-row {
+  grid-template-columns: 30px 38px minmax(0, 3fr) minmax(0, 1.3fr) 48px 68px;
+  cursor: pointer;
+}
+
+.shuf-row:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: -2px;
+}
+
+.shuf-row .track-idx {
+  text-align: center;
+}
+
+.shuf-thumb {
+  width: 38px;
+  height: 38px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: #1a1a1a;
+}
+
+.shuf-thumb img,
+.shuf-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.shuf-row .btn-icon-sm {
+  border-color: transparent;
+  color: var(--muted);
+  opacity: 0.45;
+  transition: opacity 0.12s ease, color 0.12s ease;
+}
+
+.shuf-row:hover .btn-icon-sm,
+.shuf-row:focus-within .btn-icon-sm,
+.shuf-row .row-more[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.shuf-row .btn-icon-sm:hover {
+  color: var(--text);
+}
+
+@media (hover: none) {
+  .shuf-row .btn-icon-sm {
+    opacity: 1;
+  }
+}
+
+/* The large first row. Stays dark while it plays: the white playing row is for the other lists. */
+.shuf-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 24px;
+  height: var(--shuf-card);
+  padding: 10px var(--row-pad-x);
+  border-bottom: 1px solid var(--hairline);
+  background: var(--bg-soft);
+  cursor: pointer;
+}
+
+.shuf-art {
+  position: relative;
+  height: calc(var(--shuf-card) - 21px);
+  aspect-ratio: 1;
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: #1a1a1a;
+  transform-origin: 0 0;
+}
+
+.shuf-art .shuf-art-lg {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.shuf-art .shuf-art-lg.is-in {
+  opacity: 1;
+}
+
+.shuf-art-lg.is-letterboxed {
+  transform: scale(1.34);
+}
+
+.shuf-toggle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  margin: -24px 0 0 -24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(8, 8, 8, 0.72);
+  color: #f2f2f2;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.shuf-toggle svg {
+  width: 20px;
+  height: 20px;
+}
+
+.shuf-card.is-paused .shuf-toggle,
+.shuf-toggle:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .shuf-card:hover .shuf-toggle {
+    opacity: 1;
+  }
+}
+
+.shuf-toggle:focus-visible {
+  outline: 2px solid #f2f2f2;
+  outline-offset: -4px;
+}
+
+.shuf-info {
+  min-width: 0;
+}
+
+.shuf-title,
+.shuf-artist,
+.shuf-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shuf-title {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 30px;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  transform-origin: 0 0;
+}
+
+.shuf-artist {
+  font-size: 16px;
+  line-height: 24px;
+  color: var(--muted);
+  transform-origin: 0 0;
+}
+
+.shuf-more {
+  margin-top: 8px;
+}
+
+.shuf-line {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--muted);
+}
+
+.shuf-line span {
+  display: inline-block;
+  width: 64px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #6a6a6a;
+}
+
+.shuf-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.shuf-actions .btn {
+  border-color: transparent;
+  color: var(--muted);
+}
+
+.shuf-actions .btn:hover:not(:disabled),
+.shuf-actions .btn[aria-expanded="true"],
+.shuf-actions .fav-btn.is-on {
+  color: var(--text);
+  border-color: transparent;
+}
+
+.shuf-actions .lidarr-btn.is-added {
+  color: var(--ok);
+}
+
+/* Leaving pieces, out of the layout while they finish moving */
+.shuf-ghost {
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+}
+
+.shuf-ghost-rest {
+  background: none !important;
+  border-color: transparent;
+}
+
+.shuf-ghost-rest :is(.shuf-thumb, .track-main) {
+  visibility: hidden;
+}
+
+/* The rolled-up part at the lower edge of the blind */
+.shuf-roller {
+  height: 14px;
+  background: linear-gradient(to bottom, #161616 0, #3a3a3a 35%, #292929 65%, #0c0c0c 100%);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.6);
+}
+
+@media (max-width: 760px) {
+  .shuf-list {
+    --shuf-card: 168px;
+  }
+
+  /* Phones: cover, title, menu, remove */
+  .track-row.shuf-row:has(.row-more) {
+    grid-template-columns: 38px minmax(0, 1fr) 64px;
+    column-gap: 12px;
+  }
+
+  .shuf-row .track-idx {
+    display: none;
+  }
+
+  .shuf-row .track-actions {
+    gap: 4px;
+  }
+
+  .shuf-row .row-more {
+    margin: 0;
+  }
+
+  /* Large row: cover beside title, artist and album, with the buttons underneath */
+  .shuf-card {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    column-gap: 14px;
+    row-gap: 0;
+  }
+
+  .shuf-art {
+    grid-row: 1 / 3;
+  }
+
+  .shuf-info {
+    align-self: start;
+    padding-top: 2px;
+  }
+
+  .shuf-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    font-size: 17px;
+    line-height: 21px;
+  }
+
+  .shuf-artist {
+    font-size: 14px;
+    line-height: 20px;
+  }
+
+  .shuf-more {
+    margin-top: 2px;
+  }
+
+  .shuf-line:not(:first-child),
+  .shuf-line span {
+    display: none;
+  }
+
+  .shuf-actions {
+    gap: 4px;
+    margin-left: -10px;
+  }
+
+  .shuf-actions .btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .shuf-actions .btn svg {
+    width: 22px;
+    height: 22px;
+  }
+}
+
+/* ---------- Settings › Keymap ---------- */
+.keymap-list {
+  border-top: 1px solid var(--hairline);
+  margin: 16px 0;
+}
+
+.keymap-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.key-cap {
+  min-width: 104px;
+  height: var(--ctl-h-sm);
+  padding: 0 12px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius);
+  background: var(--bg-soft);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.key-cap:hover,
+.key-cap.is-capturing {
+  border-color: var(--text);
+}
+
+.key-cap.is-none {
+  color: var(--dim);
+}
+
+.key-cap.is-capturing {
+  background: var(--text);
+  color: var(--bg);
+}
+
+.key-cap:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
