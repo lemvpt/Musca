@@ -1,5 +1,11 @@
 # Changelog
 
+## 2027-01-01 (v1.22.2)
+
+### Changed
+- Shuffle on phones: the first row has a cover the size of the others and shows the title, artist, album and year in full, wrapped instead of cut off. Only the heart is shown beside them; add and ban are in the full-screen player.
+- Phones: twice the space between the header and the page title, on every page.
+
 ## 2027-01-01 (v1.22.1)
 
 ### Changed

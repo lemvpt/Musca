@@ -1472,7 +1472,7 @@ body.is-scrubbing .np-seek-fill {
   }
 
   .workspace {
-    padding: 28px 16px 140px;
+    padding: 56px 16px 140px;
   }
 
   /* Diagnostics: icon + label on one line, details underneath */
@@ -2734,10 +2734,6 @@ body.np-open {
 }
 
 @media (max-width: 760px) {
-  .shuf-list {
-    --shuf-card: 168px;
-  }
-
   /* Phones: cover, title, menu, remove */
   .track-row.shuf-row:has(.row-more) {
     grid-template-columns: 38px minmax(0, 1fr) 64px;
@@ -2756,46 +2752,75 @@ body.np-open {
     margin: 0;
   }
 
-  /* Large row: cover, then title, artist and album, then the buttons */
+  /* Top row: a cover the size of the others, and the song's details in full, wrapped */
   .shuf-card {
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: 38px minmax(0, 1fr) auto;
+    align-items: start;
     gap: 12px;
+    height: auto;
   }
 
-  .shuf-num {
+  .shuf-num,
+  .shuf-line.is-length,
+  .shuf-line.is-from,
+  .shuf-line span {
     display: none;
+  }
+
+  .shuf-art {
+    width: 38px;
+    height: 38px;
+    border-radius: 2px;
+  }
+
+  /* The play sign covers the small cover; a tap anywhere on the row does the same */
+  .shuf-toggle {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    border-radius: 0;
+    background: rgba(8, 8, 8, 0.55);
   }
 
   .shuf-info {
     padding-left: 0;
   }
 
-  .shuf-title {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
+  .shuf-title,
+  .shuf-artist,
+  .shuf-line {
+    overflow: visible;
     white-space: normal;
-    font-size: 17px;
-    line-height: 21px;
+    overflow-wrap: anywhere;
+  }
+
+  .shuf-title {
+    font-size: 20px;
+    line-height: 25px;
   }
 
   .shuf-artist {
-    font-size: 14px;
-    line-height: 20px;
+    font-size: 15px;
+    line-height: 21px;
   }
 
   .shuf-more {
-    margin-top: 2px;
+    margin-top: 6px;
   }
 
-  .shuf-line:not(:first-child),
-  .shuf-line span {
-    display: none;
+  .shuf-line {
+    font-size: 13px;
+    line-height: 19px;
   }
 
   .shuf-actions {
-    gap: 4px;
-    margin-right: -7px; /* 44px buttons, still centred on the 30px ones below */
+    margin: -3px -7px 0 0; /* 44px button, centred on the cover and on the 30px ones below */
+  }
+
+  /* Only the heart here; add and ban are in the player */
+  .shuf-actions :is(.lidarr-btn, .ban-btn) {
+    display: none;
   }
 
   .shuf-actions .btn {

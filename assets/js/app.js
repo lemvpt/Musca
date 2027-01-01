@@ -1369,7 +1369,7 @@
 
   function shufCardNode(t) {
     const art = trackArt(t);
-    const line = (label, value) => (value ? `<div class="shuf-line"><span>${label}</span>${escapeHtml(value)}</div>` : '');
+    const line = (label, value) => (value ? `<div class="shuf-line is-${label.toLowerCase()}"><span>${label}</span>${escapeHtml(value)}</div>` : '');
     const from = [Number(t.playlist_number) ? `Daily Discovery #${Number(t.playlist_number)}` : '', t.recommendation_reason || '']
       .filter(Boolean).join(' · ');
     const btn = (id, cls) => {
@@ -1545,8 +1545,10 @@
 
     if (from) {
       // The rows move up by as many rows as left the queue.
-      const { H, h } = from;
-      const rise = from.y - H + h;
+      // On phones the large row is as tall as its text, so the old and new one can differ in height.
+      const { h } = from;
+      const H = card.offsetHeight;
+      const rise = from.y + h - H;
       // Resting places in the new row, measured before anything starts moving.
       const cardBox = card.getBoundingClientRect();
       const ends = new Map(['.shuf-art', '.shuf-title', '.shuf-artist']
@@ -1554,7 +1556,7 @@
       // Lead: the old large row rolls up like a blind...
       const old = ghost(oldCard, 0, 2);
       run(old, [{ clipPath: 'inset(0 0 0 0)' }, { clipPath: 'inset(0 0 100% 0)' }]);
-      roller(1, 0, H);
+      roller(1, 0, from.H);
       // ...while the next one opens upwards right behind it, from its own row to the full size.
       card.style.zIndex = 3;
       run(card, [
@@ -1571,7 +1573,10 @@
         const el = card.querySelector(sel);
         const end = ends.get(sel);
         const scale = scaleOf(el, end);
-        const y = H - h + src.y - end.y + (src.h - end.h * scale) / 2;
+        // Text lines up by its first line; lines it wraps onto are uncovered on the way.
+        const first = sel === '.shuf-art' ? end.h : parseFloat(getComputedStyle(el).lineHeight);
+        const y = H - h + src.y - end.y + (src.h - first * scale) / 2;
+        if (end.h - first > 1) run(el, [{ clipPath: `inset(0 0 ${end.h - first}px 0)` }, { clipPath: 'inset(0 0 0 0)' }]);
         run(el, [{ transform: `translate(${src.x - end.x}px, ${y}px) scale(${scale})` }, { transform: 'none' }]);
         return el;
       };
@@ -1592,24 +1597,24 @@
       oldRows.forEach((r) => {
         if (r === source || r.isConnected) return;
         const y = oldTops.get(r);
-        run(ghost(r, y, 1), [{ transform: 'none' }, { transform: `translateY(${-Math.min(y, rise + H - h)}px)` }]);
+        run(ghost(r, y, 1), [{ transform: 'none' }, { transform: `translateY(${-Math.min(y, from.y)}px)` }]);
       });
       nodes.slice(1).forEach((n) => slide(n, rise));
     } else if (move.shift === -1 && oldCard && cardChanges) {
       // Previous: the same movement played backwards.
-      const H = oldCard.offsetHeight || card.offsetHeight;
+      const H = card.offsetHeight;
       const h = nodes[1] ? nodes[1].offsetHeight : 0;
       card.style.zIndex = 3;
       run(card, [{ clipPath: 'inset(0 0 100% 0)' }, { clipPath: 'inset(0 0 0 0)' }]);
-      roller(0, 1, card.offsetHeight);
+      roller(0, 1, H);
       const old = ghost(oldCard, 0, 2);
+      const H0 = old.offsetHeight;
       run(old, [
         { transform: 'none', clipPath: 'inset(0 0 0 0)' },
-        { transform: `translateY(${h}px)`, clipPath: `inset(${Math.max(0, card.offsetHeight - h)}px 0 0 0)` },
+        { transform: `translateY(${H + h - H0}px)`, clipPath: `inset(${Math.max(0, H0 - h)}px 0 0 0)` },
       ]);
       run(old, [{ opacity: 1 }, { opacity: 0 }], { delay: dur * 0.5, duration: dur * 0.5, easing: 'ease-out' });
-      nodes.slice(1).forEach((n) => slide(n, -h));
-      if (!H) shufSettle();
+      nodes.slice(1).forEach((n) => slide(n, H0 - H - h));
     } else if (move.removed) {
       const gone = oldRows.find((r) => !r.isConnected);
       const h = gone ? oldRows.length && nodes[1] ? nodes[1].offsetHeight : 0 : 0;
